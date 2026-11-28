@@ -1760,7 +1760,9 @@
     async function fetchChat() {
       const known = chat.size != null ? `&known=${encodeURIComponent(chat.size)}` : '';
       const r = await api('GET', `/sessions/${encodeURIComponent(id)}/chat?limit=${chat.limit}${known}`);
-      if (r.unchanged) return;
+      const box = typeof r.box === 'string' ? r.box : '';
+      if (r.unchanged) { if (box !== (chat.box || '')) { chat.box = box; renderChat(); } return; }
+      chat.box = box;
       chat.size = r.size != null ? r.size : null;
       chat.claude = r.claude !== false;
       chat.messages = Array.isArray(r.messages) ? r.messages : [];
@@ -1781,10 +1783,15 @@
         keep.push(p);
       }
       pendingBySession.set(id, keep);
-      return keep.map((p) => {
+      // (a message whose Enter got lost sits in Claude's box: shown once, as Not sent with a Send button, 28 Nov 2026)
+      const flat = (x) => String(x || '').replace(/\s+/g, '');
+      const inBox = flat(chat.box);
+      const shown = inBox ? keep.filter((p) => { const f = flat(p.text); return !(f && (inBox.includes(f.slice(0, 40)) || f.includes(inBox.slice(0, 40)))); }) : keep;
+      const boxItem = inBox ? [{ key: `box:${inBox.slice(0, 80)}`, html: `<div class="msg user pending">${esc(chat.box)}</div><div class="mstatus err">Not sent <button class="boxsend" data-act="sendbox">Send</button></div>` }] : [];
+      return shown.map((p) => {
         const st = p.status === 'sending' ? 'Sending…' : p.status === 'queued' ? 'Will send when it\'s ready' : p.status === 'error' ? 'Not sent' : 'Sent';
         return { key: `p${p.sentAt}:${p.status}`, html: `<div class="msg user pending">${esc(p.text)}</div><div class="mstatus${p.status === 'error' ? ' err' : ''}">${st}</div>` };
-      });
+      }).concat(boxItem);
     }
     function renderChat() {
       const items = messageItems(chat.messages).concat(pendingItems());
@@ -1829,6 +1836,12 @@
       paintJump();
     }
     chatEl.addEventListener('click', async (e) => {
+      const sb = e.target.closest('[data-act="sendbox"]');
+      if (sb) {
+        sb.disabled = true; sb.textContent = 'Sending…';
+        try { await api('POST', `/sessions/${encodeURIComponent(id)}/sendbox`, {}); chat.box = ''; renderChat(); setTimeout(() => { if (chatLoop) chatLoop.kick(); }, 700); } catch (err) { sb.disabled = false; sb.textContent = 'Send'; toast(`Not sent: ${err.message}`, 'err'); }
+        return;
+      }
       const more = e.target.closest('[data-act="more"]');
       if (more) { chat.limit += 100; chat.size = null; atBottom = false; more.textContent = 'Loading…'; try { await fetchChat(); } catch (err) { toast(err.message, 'err'); } return; }
       const mc = e.target.closest('.msgcopy');
