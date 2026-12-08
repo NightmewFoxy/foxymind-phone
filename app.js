@@ -2386,11 +2386,13 @@
       closing = true; b.disabled = true; b.classList.add('busy');
       try {
         await api('POST', `/sessions/${encodeURIComponent(id)}/close`, {});
+        const nx = nextWaiting(); // (picked before this one leaves the list, so "after this one" still means something)
         if (data.sessions) data.sessions = data.sessions.filter((x) => x.id !== id);
         lsSet(draftKey, ''); box.value = '';
         toast('Window closed. Its memory is freed.');
         if (sessionsLoop) sessionsLoop.kick();
-        back('#/');
+        // like ⌘W in the Mac's fullscreen (owner 8 Dec 2026): straight on to the next waiting session, none = the list
+        if (nx) { navDir = 'push'; location.replace(`#/s/${encodeURIComponent(nx.id)}`); } else back('#/');
       } catch (er) {
         toast(`Couldn't close it: ${er.message}`, 'err');
         closing = false; b.disabled = false; b.classList.remove('busy');
