@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '23';
+  const APP_VERSION = '24';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1617,7 +1617,7 @@
     const newPill = $('.newpill', el);
     const keysEl = $('.keys', el);
     const qcard = $('.qcard', el);
-    let q = null; let qSig = ''; let qLoop = null; let qBusy = false;
+    let q = null; let qSig = ''; let qLoop = null; let qBusy = false; let qHold = null; // (qHold: a typed answer on its way: { question, until })
     let wrap = lsGet('termWrap') !== '0';
     const shown = (t) => (wrap ? String(t || '').replace(/[─━═]{12,}/g, '────────────') : t) || ' '; // wrapped long rules = noise
     const paintWrap = () => { term.textContent = shown(screen.text); term.classList.toggle('wrap', wrap); $('[data-act="wrap"]', el).textContent = wrap ? 'Wrap: on' : 'Wrap: off'; };
@@ -1975,8 +1975,11 @@
       const sig = nq ? JSON.stringify(nq) : '';
       if (sig === qSig) return;
       qSig = sig; q = nq; qBusy = false;
+      // (a typed answer on its way: its words show in the "Type something" row, so the card changes, but taps stay off until
+      // the next question; a tap there typed "4" into the answer, owner 8 Dec 2026)
+      if (qHold && (!q || q.question !== qHold.question || Date.now() > qHold.until)) qHold = null;
       qcard.hidden = !q;
-      qcard.classList.remove('busy');
+      qcard.classList.toggle('busy', !!qHold);
       if (q) {
         qcard.innerHTML = `<div class="qhead"><i></i>${meta && meta.provider === 'codex' ? 'Codex asks' : 'Claude asks'}</div>
           ${q.context ? `<pre class="qctx">${esc(q.context)}</pre>` : ''}
@@ -1990,7 +1993,7 @@
     qcard.addEventListener('mousedown', (e) => { if (e.target.closest('.qopt')) e.preventDefault(); });
     qcard.addEventListener('click', async (e) => {
       const b = e.target.closest('.qopt');
-      if (!b || qBusy) return;
+      if (!b || qBusy || (qHold && Date.now() < qHold.until)) return;
       qBusy = true;
       qcard.classList.add('busy'); b.classList.add('picked');
       try {
@@ -2360,6 +2363,7 @@
       list.push(p);
       pendingBySession.set(id, list);
       outbox.add({ mid, id, text, media: media(), at: t0 }); outSending.add(mid); // (kept until it's in: flushOutbox)
+      if (q && !qcard.hidden && text.trim()) { qHold = { question: q.question, until: t0 + 20e3 }; qcard.classList.add('busy'); }
       atBottom = true;
       if (tab === 'chat') renderChat();
       try {
@@ -2384,6 +2388,7 @@
         // (left the screen while it went: iOS cut the request. It stays on its way and goes again once the app is back)
         if (e.offline && (document.hidden || awayAt >= t0)) { if (!document.hidden) setTimeout(flushOutbox, 300); return; }
         outbox.drop(mid);
+        if (qHold) { qHold = null; qcard.classList.remove('busy'); }
         const l2 = (pendingBySession.get(id) || []).filter((x) => x !== p);
         pendingBySession.set(id, l2);
         if (!box.value.trim()) box.value = text; else if (text.trim()) box.value = `${text}\n${box.value}`;
