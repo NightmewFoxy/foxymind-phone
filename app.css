@@ -642,3 +642,10 @@ body.kb .sv .seg { display: none; }
 .shot .nopic { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 26px; font-style: normal; }
 .mstatus .boxsend { font: inherit; font-weight: 600; color: var(--text); background: var(--red); border: 0; border-radius: 10px; padding: 2px 10px; }
 .mstatus .boxsend:disabled { opacity: .6; }
+
+/* → next waiting session, right middle (like the Mac's fullscreen arrow) */
+.nextw { position: absolute; right: calc(6px + var(--sar)); top: 50%; z-index: 15; width: 40px; height: 56px; margin-top: -28px; transition: top .15s; display: grid; place-items: center; border-radius: 20px; background: rgba(20,20,21,.7); border: 1px solid var(--line-2); color: var(--muted, #777); opacity: .55; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.nextw .chev { width: 10px; height: 17px; }
+.nextw.on { opacity: 1; background: var(--blue); border-color: transparent; color: #fff; box-shadow: 0 0 14px rgba(59,140,255,.7); }
+.nextw b { position: absolute; bottom: 5px; font-size: 10.5px; font-weight: 700; line-height: 1; }
+.nextw:active { transform: scale(.92); }
