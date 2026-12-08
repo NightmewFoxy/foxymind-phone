@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '19';
+  const APP_VERSION = '23';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -734,6 +734,7 @@
           method, headers, mode: 'cors', cache: 'no-store', credentials: 'omit',
           body: opts.raw ? opts.raw : body !== undefined ? JSON.stringify(body) : undefined,
           signal: ctl ? ctl.signal : undefined,
+          ...(opts.keepalive ? { keepalive: true } : {}), // (goes out even when the app leaves the screen at once)
         });
         if (opts.blob && res.ok) { const b = await res.blob(); if (timer) clearTimeout(timer); markOk(); return b; } // (a picture)
         const text = await res.text();
@@ -853,6 +854,7 @@
     if (!cvLoop) cvLoop = loop(fetchCaptchas, 5000);
     if (!backLoop) backLoop = loop(backToMac, 20000);
     if (!data.hello) api('GET', '/hello').then((h) => { setHello(h); if (notesLoop) notesLoop.kick(); if (machinesLoop) machinesLoop.kick(); if (cvLoop) cvLoop.kick(); }).catch(() => {});
+    setTimeout(flushOutbox, 800); // (messages a closed app never got out)
   }
   function stopGlobal() {
     if (sessionsLoop) { sessionsLoop.stop(); sessionsLoop = null; }
@@ -1438,6 +1440,57 @@
     return { question, context, options };
   }
   const pendingBySession = new Map(); // id -> [{ text, sentAt, status, baseCount }]
+
+  // Messages on their way, kept on the phone until a computer says it has them (owner 8 Dec 2026: "if i click send and
+  // leave the chat box immediately, the prompt does not get sent out"). iOS freezes an app that leaves the screen and cuts
+  // its requests, or closes it. Back on screen (or at the next start) each goes again with its own id (mid): the computer
+  // types it once only (lib/phone.js sentMids). Past 10 min it is never sent late: it goes back into its box.
+  const OUTBOX_MS = 10 * 60e3;
+  const outbox = {
+    all() { try { const l = JSON.parse(lsGet('outbox') || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } },
+    put(l) { lsSet('outbox', l.length ? JSON.stringify(l) : ''); },
+    add(m) { this.put(this.all().filter((x) => x.mid !== m.mid).concat(m)); },
+    drop(mid) { this.put(this.all().filter((x) => x.mid !== mid)); },
+  };
+  const outSending = new Set(); // (mids with a request out from this page)
+  let awayAt = 0; // (the last time the app left the screen)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) awayAt = Date.now(); else setTimeout(flushOutbox, 300); });
+  window.addEventListener('pagehide', () => { awayAt = Date.now(); });
+  window.addEventListener('pageshow', () => setTimeout(flushOutbox, 300));
+  const newMid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`);
+  const promptOpts = (body) => (JSON.stringify(body).length < 60000 ? { keepalive: true } : {}); // (keepalive: 64 KB at most)
+  const backInBox = (m) => { const k = `draft.${m.id}`; const cur = lsGet(k) || ''; if (!cur.includes(m.text)) lsSet(k, cur.trim() ? `${m.text}\n${cur}` : m.text); };
+  const pendingOf = (mid) => { for (const l of pendingBySession.values()) { const p = l.find((x) => x.mid === mid); if (p) return p; } return null; };
+  let flushing = false;
+  async function flushOutbox() {
+    if (flushing || document.hidden || !store.token) return;
+    flushing = true;
+    try {
+      for (const m of outbox.all()) {
+        if (outSending.has(m.mid)) continue;
+        const p = pendingOf(m.mid);
+        if (Date.now() - m.at > OUTBOX_MS) {
+          outbox.drop(m.mid); backInBox(m);
+          if (p) p.status = 'error';
+          toast('Not sent · back in its box', 'err');
+          continue;
+        }
+        outSending.add(m.mid);
+        try {
+          const body = { text: m.text, mid: m.mid, ...(m.media || {}) };
+          const r = await api('POST', `/sessions/${encodeURIComponent(m.id)}/prompt`, body, promptOpts(body));
+          outbox.drop(m.mid);
+          if (p) { p.status = r && r.queued ? 'queued' : 'sent'; p.sentAt = Date.now(); }
+          setTimeout(kickAll, 700);
+        } catch (e) {
+          if (e.offline) break; // (still can't reach them: tried again next time the app shows)
+          outbox.drop(m.mid); backInBox(m); // (a real refusal: the words back in the box)
+          if (p) p.status = 'error';
+          toast(`Not sent: ${e.message}`, 'err');
+        } finally { outSending.delete(m.mid); }
+      }
+    } finally { flushing = false; }
+  }
 
   function hashStr(s) {
     let h = 5381;
@@ -2301,27 +2354,36 @@
       lsSet(draftKey, '');
       const userTexts = chat.messages.filter((m) => m.role === 'user').map((m) => (m.text || '').trim());
       const label = [text.trim(), photos.length ? `[${photos.length} image${photos.length > 1 ? 's' : ''}]` : '', videos.length ? `[${videos.length} video${videos.length > 1 ? 's' : ''}]` : ''].filter(Boolean).join('\n'); // (as the chat shows it)
-      const p = { text: label, sentAt: Date.now(), status: 'sending', baseCount: userTexts.filter((t) => t === label).length };
+      const mid = newMid(); const t0 = Date.now();
+      const p = { text: label, sentAt: Date.now(), status: 'sending', baseCount: userTexts.filter((t) => t === label).length, mid };
       const list = pendingBySession.get(id) || [];
       list.push(p);
       pendingBySession.set(id, list);
+      outbox.add({ mid, id, text, media: media(), at: t0 }); outSending.add(mid); // (kept until it's in: flushOutbox)
       atBottom = true;
       if (tab === 'chat') renderChat();
       try {
         let r;
-        try { r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, { text, ...media() }); } catch (e) {
+        const body = () => ({ text, mid, ...media() });
+        try { r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, body(), promptOpts(body())); } catch (e) {
           // (the computer forgot the photos: restarted for an update, or the phone switched Mac ↔ Windows: up again, once)
           if (!sent.length || !/(photo|video) was lost/i.test(e.message || '')) throw e;
           await Promise.all(sent.map(upload));
           if (sent.some((x) => x.state !== 'ok')) throw new Error('a photo didn\'t make it. Remove it (✕) or add it again.');
-          r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, { text, ...media() });
+          outbox.add({ mid, id, text, media: media(), at: t0 }); // (the new photo ids)
+          r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, body(), promptOpts(body()));
         }
+        outSending.delete(mid); outbox.drop(mid);
         p.status = r && r.queued ? 'queued' : 'sent';
         if (r && r.movedTo) { follow(r.movedTo); return; }
         if (tab === 'screen') toast(p.status === 'queued' ? 'Will send when it\'s ready' : 'Sent');
         if (tab === 'chat') renderChat();
         setTimeout(() => { if (sessionsLoop) sessionsLoop.kick(); if (chatLoop) chatLoop.kick(); if (screenLoop) screenLoop.kick(); }, 700);
       } catch (e) {
+        outSending.delete(mid);
+        // (left the screen while it went: iOS cut the request. It stays on its way and goes again once the app is back)
+        if (e.offline && (document.hidden || awayAt >= t0)) { if (!document.hidden) setTimeout(flushOutbox, 300); return; }
+        outbox.drop(mid);
         const l2 = (pendingBySession.get(id) || []).filter((x) => x !== p);
         pendingBySession.set(id, l2);
         if (!box.value.trim()) box.value = text; else if (text.trim()) box.value = `${text}\n${box.value}`;
