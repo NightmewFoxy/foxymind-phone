@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '24';
+  const APP_VERSION = '25';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1599,6 +1599,7 @@
         <div class="mbar" hidden><button class="mchip" data-act="mchip" aria-expanded="false" aria-label="Model and effort"><span class="ml"></span>${I.chev}</button><button class="enh" data-act="enhance" hidden aria-label="Enhance my prompt">${I.sparkle}<span>Enhance</span></button></div>
         <div class="micline" hidden><span class="mdot"></span><span class="mtext">Listening…</span><button class="mcancel" data-act="mcancel" aria-label="Cancel recording">${I.close}</button></div>
         <div class="photos" hidden></div>
+        <div class="sugg" hidden><button class="schip" data-act="sugg" aria-label="Use Claude's suggestion"><b>⇥</b><span></span></button></div>
         <div class="crow-in">
           <label class="cbtn pbtn" data-act="photo" aria-label="${has('videos') ? 'Add photos or videos' : 'Add photos'}" role="button">${I.photo}<input class="pfile" type="file" accept="${has('videos') ? 'image/*,video/*' : 'image/*'}" multiple></label>
           <textarea class="inbox" rows="1" placeholder="Message" enterkeyhint="enter" autocapitalize="sentences" aria-label="Message"></textarea>
@@ -1624,6 +1625,7 @@
     const hint = $('.hint', el);
     const box = $('.inbox', el);
     const sendBtn = $('.send', el);
+    const suggEl = $('.sugg', el);
     const mbar = $('.mbar', el);
     const mchip = $('.mchip', el);
     const mpanel = $('.mpanel', el);
@@ -1795,7 +1797,7 @@
       $$('button[data-tab]', seg).forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
       chatScroll.hidden = t !== 'chat';
       screenScroll.hidden = t !== 'screen';
-      if (t !== 'chat') jumpEl.hidden = true;
+      if (t !== 'chat') { jumpEl.hidden = true; suggEl.hidden = true; }
       keysEl.hidden = t !== 'screen';
       newPill.hidden = true;
       if (chatLoop) { chatLoop.stop(); chatLoop = null; }
@@ -1841,7 +1843,8 @@
       const known = chat.size != null ? `&known=${encodeURIComponent(chat.size)}` : '';
       const r = await api('GET', `/sessions/${encodeURIComponent(id)}/chat?limit=${chat.limit}${known}`);
       const box = typeof r.box === 'string' ? r.box : '';
-      if (r.unchanged) { if (box !== (chat.box || '')) { chat.box = box; renderChat(); } return; }
+      chat.suggest = typeof r.suggest === 'string' ? r.suggest : '';
+      if (r.unchanged) { if (box !== (chat.box || '')) { chat.box = box; renderChat(); } paintSugg(); return; }
       chat.box = box;
       chat.size = r.size != null ? r.size : null;
       chat.claude = r.claude !== false;
@@ -1849,8 +1852,28 @@
       chat.ask = r.ask || null;
       chat.loaded = true;
       if (!chat.claude && !(meta && meta.claude)) { seg.hidden = true; setTab('screen'); return; }
-      renderChat();
+      renderChat(); paintSugg();
     }
+    // Claude's grey suggestion for the next message (Tab on the computer), or words left in Claude's box that this phone
+    // didn't send: a chip over the box. A tap puts them in the box here; nothing goes until Send (owner 9 Dec 2026: "on
+    // foxymind ios the prompt is already sent out before i even want to send it").
+    const flatT = (x) => String(x || '').replace(/s+/g, '');
+    function boxIsMine() {
+      const inBox = flatT(chat.box); if (!inBox) return false;
+      return (pendingBySession.get(id) || []).some((p) => { const f = flatT(p.text); return f && (inBox.includes(f.slice(0, 40)) || f.includes(inBox.slice(0, 40))); });
+    }
+    function paintSugg() {
+      const t = (chat.box && !boxIsMine() ? chat.box : chat.suggest) || '';
+      const show = !!t && !box.value.trim() && tab === 'chat';
+      suggEl.hidden = !show;
+      if (show) { suggEl.dataset.t = t; $('span', suggEl).textContent = t; }
+    }
+    suggEl.addEventListener('mousedown', (e) => e.preventDefault());
+    suggEl.addEventListener('click', () => {
+      const t = suggEl.dataset.t || ''; if (!t) return;
+      box.value = t; lsSet(draftKey, t); grow(); suggEl.hidden = true;
+      box.focus(); try { box.setSelectionRange(t.length, t.length); } catch {}
+    });
     function pendingItems() {
       const list = pendingBySession.get(id) || [];
       const userTexts = chat.messages.filter((m) => m.role === 'user').map((m) => (m.text || '').trim());
@@ -1867,7 +1890,7 @@
       const flat = (x) => String(x || '').replace(/\s+/g, '');
       const inBox = flat(chat.box);
       const shown = inBox ? keep.filter((p) => { const f = flat(p.text); return !(f && (inBox.includes(f.slice(0, 40)) || f.includes(inBox.slice(0, 40)))); }) : keep;
-      const boxItem = inBox ? [{ key: `box:${inBox.slice(0, 80)}`, html: `<div class="msg user pending">${esc(chat.box)}</div><div class="mstatus err">Not sent <button class="boxsend" data-act="sendbox">Send</button></div>` }] : [];
+      const boxItem = inBox && boxIsMine() ? [{ key: `box:${inBox.slice(0, 80)}`, html: `<div class="msg user pending">${esc(chat.box)}</div><div class="mstatus err">Not sent <button class="boxsend" data-act="sendbox">Send</button></div>` }] : [];
       return shown.map((p) => {
         const st = p.status === 'sending' ? 'Sending…' : p.status === 'queued' ? 'Will send when it\'s ready' : p.status === 'error' ? 'Not sent' : 'Sent';
         return { key: `p${p.sentAt}:${p.status}`, html: `<div class="msg user pending">${esc(p.text)}</div><div class="mstatus${p.status === 'error' ? ' err' : ''}">${st}</div>` };
@@ -2330,7 +2353,7 @@
     micSafe.setSink(micSink);
     let draftTimer = null;
     box.addEventListener('input', () => {
-      grow();
+      grow(); paintSugg();
       clearTimeout(draftTimer);
       draftTimer = setTimeout(() => lsSet(draftKey, box.value), 250);
     });
