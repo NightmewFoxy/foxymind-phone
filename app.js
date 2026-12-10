@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '26';
+  const APP_VERSION = '27';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -519,6 +519,12 @@
     return sh;
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && curSheet) curSheet.close(); });
+  // ⌘F / Ctrl+F (a keyboard on an iPad or the Tesla): find, as on the computer
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || String(e.key).toLowerCase() !== 'f' || !has('find')) return;
+    e.preventDefault();
+    if (view && view.onFind) view.onFind(); else go('#/');
+  });
   // one row in a sheet: icon, label, optional small line, optional right side
   const actRow = (act, icon, label, opt = {}) => `<button type="button" class="act${opt.danger ? ' danger' : ''}${opt.dim ? ' dim' : ''}" data-act="${act}"${opt.data || ''}${opt.disabled ? ' disabled' : ''}>${icon ? `<span class="aico">${icon}</span>` : ''}<span class="alab">${label}${opt.sub ? `<small>${opt.sub}</small>` : ''}</span>${opt.right || ''}</button>`;
 
@@ -1281,6 +1287,42 @@
       <span class="smeta ${esc(c)}">${esc(meta)}</span>${I.chev}</a>`;
   }
 
+  // ---------- Find (owner 10 Dec 2026: the computer's ⌘F on the phone): words he or Claude wrote, newest first ----------
+  let findGo = null; // { id, q, at, off, n, k }: the hit the next Chat opens at, the word marked
+  function snipHtml(h) {
+    const s = String(h.s || ''); const i = Math.max(0, h.i | 0); const l = Math.max(0, h.len | 0);
+    const t = (x) => esc(x.replace(/\*\*|`/g, '')); // (markdown marks, not words)
+    return `${t(s.slice(0, i))}<mark>${esc(s.slice(i, i + l))}</mark>${t(s.slice(i + l))}`;
+  }
+  function hitRow(h, idx, withTitle) {
+    return `<button type="button" class="hrow" data-hit="${idx}"><span class="htop">${withTitle ? `<b>${esc(h.title || 'Untitled')}</b>` : ''}<span class="hwho ${h.k === 'u' ? 'u' : 'a'}">${h.k === 'u' ? 'You' : 'Claude'}</span><span class="hage">${esc(h.at ? age(h.at) : '')}</span></span><span class="hsnip">${snipHtml(h)}</span></button>`;
+  }
+  // As-you-type search: one request at a time, 0.45 s after the last letter, answers kept 30 s
+  function finder(path, paint) {
+    let timer = null; let seq = 0; let last = ''; const cache = new Map();
+    return (q0) => {
+      clearTimeout(timer); const q = String(q0 || '').trim(); const my = ++seq;
+      if (q.length < 2) { last = ''; paint(null, q); return; }
+      if (q === last) return;
+      paint('wait', q);
+      timer = setTimeout(async () => {
+        try {
+          const c = cache.get(q);
+          const r = c && Date.now() - c.at < 30000 ? c.r : await api('GET', path(q), undefined, { timeout: 20000 });
+          cache.set(q, { r, at: Date.now() });
+          if (my === seq) { last = q; paint(r, q); }
+        } catch (err) { if (my === seq) { last = ''; paint({ error: err.offline ? 'Can\'t reach your computers' : err.message }, q); } }
+      }, 450);
+    };
+  }
+  function hitsHtml(r, q, withTitle) {
+    if (r === 'wait') return '<div class="fwait">Searching…</div>';
+    if (r.error) return `<div class="fwait">${esc(r.error)}</div>`;
+    const hs = r.hits || [];
+    if (!hs.length) return `<div class="fwait">Not found: “${esc(q)}”</div>`;
+    return `<div class="list">${hs.map((h, i) => hitRow(h, i, withTitle)).join('')}</div>`;
+  }
+
   function SessionsView() {
     const el = screenEl('sessions', `
       <header class="topbar">
@@ -1292,7 +1334,7 @@
         <div class="searchrow"><label class="search">${I.search}<input type="search" class="sq" placeholder="Search sessions" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search sessions"><button type="button" class="sclear" data-act="sclear" aria-label="Clear search" hidden>${I.xsmall}</button></label></div>
         <div class="offline-slot">${offlineBanner()}</div>
       </header>
-      <div class="scroll can-stale"><div class="cvline"></div><div class="pcline"></div><div class="groups"></div></div>
+      <div class="scroll can-stale"><div class="cvline"></div><div class="pcline"></div><div class="groups"></div><div class="fres"></div></div>
       ${tabbar('sessions')}`);
     const groupsEl = $('.groups', el);
     const subrow = $('.subrow .counts', el);
@@ -1302,6 +1344,12 @@
     let query = '';
     let lastHtml = '';
     let unwatch = () => {};
+    const fres = $('.fres', el); let fHits = []; let fQ = '';
+    const runFind = finder((q) => `/find?q=${encodeURIComponent(q)}`, (r, q) => {
+      fHits = r && r.hits ? r.hits : []; fQ = q;
+      fres.innerHTML = r ? `<div class="glabel">In chats${fHits.length ? ` <span class="n">· ${fHits.length}</span>` : ''}</div>${hitsHtml(r, q, true)}` : '';
+    });
+    const paintSq = () => { sq.placeholder = has('find') ? 'Search sessions and chats' : 'Search sessions'; };
 
     const cvline = $('.cvline', el);
     function render() {
@@ -1327,6 +1375,7 @@
       const ql = query.trim().toLowerCase();
       const match = (s) => !ql || `${s.title || ''} ${s.folder || ''}`.toLowerCase().includes(ql);
       const list0 = data.sessions.filter(match);
+      if (!list0.length && has('find') && ql.length >= 2) { if (lastHtml !== '') { groupsEl.innerHTML = ''; lastHtml = ''; } return; }
       if (!list0.length) {
         const html = `<div class="empty"><b>No matches</b>No session title or folder has “${esc(query.trim())}”.</div>`;
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
@@ -1351,13 +1400,13 @@
         groupsEl.innerHTML = html.split('@PH@').join(phase());
       }
     }
-    sq.addEventListener('input', () => { query = sq.value; $('.sclear', el).hidden = !query; render(); });
+    sq.addEventListener('input', () => { query = sq.value; $('.sclear', el).hidden = !query; render(); if (has('find')) runFind(query); });
     sq.addEventListener('keydown', (e) => { if (e.key === 'Enter') sq.blur(); });
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
       if (!b) return;
       const act = b.dataset.act;
-      if (act === 'sclear') { sq.value = ''; query = ''; b.hidden = true; render(); sq.focus(); }
+      if (act === 'sclear') { sq.value = ''; query = ''; b.hidden = true; render(); runFind(''); sq.focus(); }
       else if (act === 'bell') openBell();
       else if (act === 'smore') openSessionsMore();
       else if (act === 'pcwake') wakePc(b);
@@ -1368,6 +1417,10 @@
       if (f) { lsSet('sleepOpen', lsGet('sleepOpen') === '1' ? '' : '1'); render(); return; }
       const a = e.target.closest('a.srow');
       if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); }
+    });
+    fres.addEventListener('click', (e) => {
+      const b = e.target.closest('.hrow'); const h = b && fHits[Number(b.dataset.hit)]; if (!h) return;
+      findGo = { ...h, q: fQ }; go(`#/s/${encodeURIComponent(h.id)}`, 'push');
     });
     cvline.addEventListener('click', (e) => { const a = e.target.closest('a.cvbar'); if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); } });
 
@@ -1384,8 +1437,9 @@
     const tick = setInterval(render, 15000); // ages ("waiting 4m") move on between polls
     return {
       el,
-      mounted() { unwatch = watchBars(el); subs.add(render); render(); if (sessionsLoop) sessionsLoop.kick(); if (machinesLoop) machinesLoop.kick(); if (cvLoop) cvLoop.kick(); },
-      onHello() { lastHtml = ''; render(); },
+      onFind() { sq.focus(); sq.select(); },
+      mounted() { unwatch = watchBars(el); paintSq(); subs.add(render); render(); if (sessionsLoop) sessionsLoop.kick(); if (machinesLoop) machinesLoop.kick(); if (cvLoop) cvLoop.kick(); },
+      onHello() { lastHtml = ''; paintSq(); render(); if (query && has('find')) runFind(query); },
       destroy() { subs.delete(render); clearInterval(tick); unwatch(); },
     };
   }
@@ -1578,6 +1632,7 @@
         <div class="navrow">
           <button class="back" data-act="back" aria-label="Back to sessions">${I.back}</button>
           <div class="ttl"><div class="t1"></div><div class="t2row"><span class="statepill"></span><div class="t2"></div></div></div>
+          <button class="ibtn svfind" data-act="svfind" data-feat="find" aria-label="Find in this chat">${I.search}</button>
           <button class="ibtn svmore" data-act="svmore" data-feat="rename move account" aria-label="More for this session">${I.more}</button>
           <button class="ibtn closewin" data-act="close" aria-label="Close this window" title="Close window">${I.close}</button>
         </div>
@@ -1853,6 +1908,89 @@
       chat.loaded = true;
       if (!chat.claude && !(meta && meta.claude)) { seg.hidden = true; setTab('screen'); return; }
       renderChat(); paintSugg();
+      if (findGo && findGo.id === id) { const g = findGo; findGo = null; jumpTo(g); }
+    }
+    // ----- find: the word marked in the Chat, else the message shown on its own (older than the Chat holds) -----
+    const textOf = (m) => (m.role === 'user' ? m.text || '' : (m.parts || []).filter((p) => p && p.type === 'text').map((p) => p.text).join('\n'));
+    function unmark() {
+      $$('mark.fhit', chatEl).forEach((mk) => { const p = mk.parentNode; p.replaceChild(document.createTextNode(mk.textContent), mk); p.normalize(); });
+    }
+    function markIn(node, q) {
+      const ql = q.toLowerCase(); const out = [];
+      const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, { acceptNode: (t) => (t.parentElement.closest('button, .msgcopy') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+      const texts = []; while (w.nextNode()) texts.push(w.currentNode);
+      for (let t of texts) {
+        let i;
+        while ((i = t.data.toLowerCase().indexOf(ql)) >= 0) {
+          const hit = t.splitText(i); t = hit.splitText(ql.length);
+          const mk = document.createElement('mark'); mk.className = 'fhit'; hit.parentNode.replaceChild(mk, hit); mk.appendChild(hit); out.push(mk);
+        }
+      }
+      return out;
+    }
+    // (one reply bubble holds many paragraphs: the mark whose words before it match the hit's snippet, else the n-th)
+    const squash = (x) => String(x || '').replace(/[*_`#>|\\[\]()~-]/g, '').replace(/\s+/g, '').toLowerCase();
+    function pickMark(node, marks, g) {
+      const want = squash(String(g.s || '').slice(0, g.i | 0).replace(/^…/, '')).slice(-24);
+      if (want.length >= 5) for (const mk of marks) { const r = document.createRange(); r.setStart(node, 0); r.setEndBefore(mk); if (squash(r.toString()).endsWith(want)) return mk; }
+      return marks[Math.min(g.n | 0, marks.length - 1)];
+    }
+    function locate(g) {
+      const ql = String(g.q || '').toLowerCase(); let best = -1; let bestD = Infinity;
+      chat.messages.forEach((m, i) => {
+        if ((g.k === 'u') !== (m.role === 'user') || !textOf(m).toLowerCase().includes(ql)) return;
+        // (a reply's bubble starts at its first line: the hit is in it at or after that time)
+        const d = g.at && m.at ? (m.at <= g.at + 2000 ? g.at - m.at : (m.at - g.at) * 10) : 0;
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      return best >= 0 && bestD < (g.k === 'u' ? 60e3 : 4 * 3600e3) ? chat.messages[best] : null;
+    }
+    async function jumpTo(g) {
+      if (tab !== 'chat') setTab('chat');
+      const m = locate(g);
+      if (!m) {
+        if (chat.messages.length >= chat.limit && chat.limit < 300) { chat.limit = 300; chat.size = null; findGo = g; atBottom = false; try { await fetchChat(); } catch { findGo = null; } return; }
+        return showFound(g);
+      }
+      unmark();
+      const pre = `${m.role}${m.at || ''}:`;
+      const node = $$('.it', chatEl).find((n) => n.dataset.k.startsWith(pre) && n.textContent.toLowerCase().includes(String(g.q).toLowerCase()));
+      if (!node) return showFound(g);
+      const marks = markIn(node, g.q); if (!marks.length) return showFound(g);
+      const cur = pickMark(node, marks, g); cur.classList.add('cur');
+      atBottom = false;
+      // (again while the page settles: the chat above can still grow in its first moments; a touch stops it)
+      let held = true; const let1 = () => { held = false; }; chatScroll.addEventListener('touchstart', let1, { once: true, passive: true });
+      const put = () => {
+        if (!held || !cur.isConnected) return;
+        const top = chatScroll.scrollTop + cur.getBoundingClientRect().top - chatScroll.getBoundingClientRect().top - chatScroll.clientHeight / 3;
+        chatScroll.scrollTop = Math.max(0, top);
+        atBottom = nearBottom(chatScroll); paintJump();
+      };
+      requestAnimationFrame(put); [150, 400, 900, 1600].forEach((ms) => setTimeout(put, ms));
+      setTimeout(() => { held = false; chatScroll.removeEventListener('touchstart', let1); }, 1700);
+    }
+    async function showFound(g) {
+      const sh = sheet({ title: g.k === 'u' ? 'You wrote' : 'Claude wrote', sub: esc(g.at ? `${clock(g.at)} · ${age(g.at)} ago` : ''), html: '<div class="fwait">Loading…</div>', cls: 'foundsheet' });
+      try {
+        const r = await api('GET', `/sessions/${encodeURIComponent(id)}/at?off=${encodeURIComponent(g.off)}`, undefined, { timeout: 20000 });
+        const it = (r.items || []).find((x) => x.k === g.k && String(x.text || '').toLowerCase().includes(String(g.q).toLowerCase())) || (r.items || [])[0];
+        if (!it) throw new Error('That message is gone');
+        sh.body.innerHTML = `<div class="found msg ${it.k === 'u' ? 'user' : 'assistant'}">${it.k === 'u' ? esc(it.text) : `<div class="md">${window.md.render(it.text)}</div>`}</div>`;
+        const marks = markIn(sh.body, g.q); const cur = marks.length ? pickMark(sh.body, marks, g) : null;
+        if (cur) { cur.classList.add('cur'); requestAnimationFrame(() => { sh.body.scrollTop = Math.max(0, cur.offsetTop - sh.body.clientHeight / 3); }); }
+      } catch (err) { sh.body.innerHTML = `<div class="fwait">${esc(err.offline ? 'Can\'t reach your computers' : err.message)}</div>`; }
+    }
+    function openFind() {
+      let hits = []; let fq = '';
+      const sh = sheet({ title: 'Find in this chat', cls: 'findsheet',
+        html: `<label class="search">${I.search}<input type="search" class="fq" placeholder="Words you or Claude wrote" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Find"></label><div class="fres1"></div>`,
+        onClick: (e) => { const b = e.target.closest('.hrow'); const h = b && hits[Number(b.dataset.hit)]; if (!h) return; sh.close(); jumpTo({ ...h, q: fq }); } });
+      const inp = $('.fq', sh.body); const res = $('.fres1', sh.body);
+      const run = finder((q) => `/find?id=${encodeURIComponent(id)}&q=${encodeURIComponent(q)}`, (r, q) => { hits = r && r.hits ? r.hits : []; fq = q; res.innerHTML = r ? hitsHtml(r, q, false) : ''; });
+      inp.addEventListener('input', () => run(inp.value));
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (hits[0]) { sh.close(); jumpTo({ ...hits[0], q: fq }); } } });
+      setTimeout(() => inp.focus(), 60);
     }
     // Claude's grey suggestion for the next message (Tab on the computer), or words left in Claude's box that this phone
     // didn't send: a chip over the box. A tap puts them in the box here; nothing goes until Send (owner 9 Dec 2026: "on
@@ -2617,13 +2755,15 @@
         },
       });
     }
-    el.addEventListener('click', (e) => { if (e.target.closest('[data-act="svmore"]')) openMore(); });
+    el.addEventListener('click', (e) => { if (e.target.closest('[data-act="svmore"]')) openMore(); else if (e.target.closest('[data-act="svfind"]')) openFind(); });
 
     return {
       el,
       onViewport() { if (tab === 'chat' && atBottom) chatScroll.scrollTop = chatScroll.scrollHeight; },
+      onFind() { if (meta ? meta.claude : chat.claude) openFind(); },
       mounted() {
         unwatch = watchBars(el);
+        if (findGo && findGo.id === id) atBottom = false;
         box.value = lsGet(draftKey) || '';
         grow();
         subs.add(onSessions);
