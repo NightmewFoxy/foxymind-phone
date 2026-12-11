@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '27';
+  const APP_VERSION = '28';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -223,6 +223,7 @@
     folder: '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.6l2.4 2.6h8A2.5 2.5 0 0 1 23 10.1v9.4a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 3 19.5z"/></svg>',
     gear: '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="13" r="3.4"/><path d="M13 2.8v2.4M13 20.8v2.4M2.8 13h2.4M20.8 13h2.4M5.8 5.8l1.7 1.7M18.5 18.5l1.7 1.7M5.8 20.2l1.7-1.7M18.5 7.5l1.7-1.7"/></svg>',
     photo: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2.5" y="4.5" width="17" height="13" rx="2.6"/><circle cx="8" cy="9.5" r="1.7"/><path d="m3 16 5-4.5 3.5 3 3-2.5 4.5 4" stroke-linecap="round"/></svg>',
+    clip: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18.5 10-7.6 7.6a4.6 4.6 0 0 1-6.5-6.5l7.9-7.9a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.2-2.2l7-7"/></svg>',
     mic: '<svg width="20" height="22" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="6.5" y="2" width="7" height="11.5" rx="3.5"/><path d="M3.5 10.5a6.5 6.5 0 0 0 13 0M10 17v3"/></svg>',
     stop: '<svg width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" rx="2.5" fill="currentColor"/></svg>',
     send: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15V3M3.5 8.5 9 3l5.5 5.5"/></svg>',
@@ -356,7 +357,7 @@
     'Chat': '聊天', 'Terminal': '终端', 'Copy': '复制', 'Copied': '已复制', 'Stop': '停止', 'Send': '发送', 'Message': '写消息…', 'Save': '保存',
     'Back': '返回', 'Back to sessions': '返回对话', 'Back to folders': '返回文件夹', 'More': '更多', 'Menu': '菜单', 'Undo': '撤销', 'Clear': '清除', 'Paste': '粘贴',
     'Rename': '改名', 'Renamed': '已改名', 'New name': '新名字', 'Restart': '重新开始', 'Close window': '关掉这个对话', 'Close this window': '关掉这个对话',
-    'Enhance': '改写', 'Enhance my prompt': '帮我改写', 'Enhancing…': '正在改写…', 'Prompt enhanced': '已改写', 'Add photos': '加照片', 'Add photos or videos': '加照片或视频', 'Only photos and videos can be added here.': '这里只能加照片和视频。', 'Sending the video…': '正在发送视频…', 'Remove photo': '去掉照片',
+    'Enhance': '改写', 'Enhance my prompt': '帮我改写', 'Enhancing…': '正在改写…', 'Prompt enhanced': '已改写', 'Add photos': '加照片', 'Add photos or videos': '加照片或视频', 'Add files': '加文件', 'Add photos or files': '加照片或文件', 'Sending the files…': '正在发送文件…', 'Remove file': '去掉文件', 'A photo or file didn\'t make it. Remove it (✕) or add it again.': '有一个文件没有送到。请按 ✕ 拿掉，或再加一次。', 'Only photos and videos can be added here.': '这里只能加照片和视频。', 'Sending the video…': '正在发送视频…', 'Remove photo': '去掉照片',
     'Talk (Grok mic)': '说话', 'Stop and put the words in the box': '停止，把话放进框里', 'Cancel recording': '取消录音', 'Listening…': '在听…',
     'Starting the mic…': '正在打开麦克风…', 'Writing it down…': '正在写下来…', 'Writing it down (sending it all)…': '正在写下来…', 'Heard nothing.': '没有听到声音。',
     'Nothing was written down.': '没有写下任何字。', 'The words so far are in the box.': '听到的字已经放进框里了。',
@@ -404,6 +405,7 @@
     [/^(\d+)s$/, '$1秒'], [/^(\d+)m$/, '$1分钟'], [/^(\d+)h$/, '$1小时'], [/^(\d+)d$/, '$1天'], [/^(\d+)mo$/, '$1个月'],
     [/^(\d+)(s|m|h|d|mo) ago$/, (m, n, u) => `${n}${{ s: '秒', m: '分钟', h: '小时', d: '天', mo: '个月' }[u]}前`],
     [/^Today (.+)$/, '今天 $1'], [/^Yesterday (.+)$/, '昨天 $1'], [/^(\d+) steps$/, '$1 个步骤'],
+    [/^Can't reach your computers\. File not added\.$/, '连不上电脑，文件没有加上。'], [/^That file is empty.+$/, '这个文件是空的。'], [/^File not added: (.+)$/, (m, why) => `文件没有加上：${zhText(why)}`], [/^A file was lost.+$/, '有一个文件没有送到，请再加一次。'], [/^4 GB at most\.$/, '文件太大了。'],
     [/^Photo not added: (.+)$/, (m, why) => `照片没有加上：${zhText(why)}`], [/^Video not added: (.+)$/, (m, why) => `视频没有加上：${zhText(why)}`], [/^(\d+) photos at most in one message\.$/, '一条消息最多 $1 张照片。'],
     [/^Can't reach your computers.*$/, '连不上电脑，请稍后再试。'], [/^Couldn't (.+?): (.+)$/, '没有成功：$2'], [/^Now on (.+)$/, '现在用 $1'],
     [/^(.+) online$/, '已连上'], [/^Last seen (.+) ago\.$/, (m, a) => `上次连上：${zhText(a)}前。`], [/^Updated (.+) ago$/, (m, a) => `${zhText(a)}前更新`],
@@ -1656,7 +1658,8 @@
         <div class="photos" hidden></div>
         <div class="sugg" hidden><button class="schip" data-act="sugg" aria-label="Use Claude's suggestion"><b>⇥</b><span></span></button></div>
         <div class="crow-in">
-          <label class="cbtn pbtn" data-act="photo" aria-label="${has('videos') ? 'Add photos or videos' : 'Add photos'}" role="button">${I.photo}<input class="pfile" type="file" accept="${has('videos') ? 'image/*,video/*' : 'image/*'}" multiple></label>
+          <label class="cbtn pbtn phbtn" data-act="photo" aria-label="${has('videos') ? 'Add photos or videos' : 'Add photos'}" role="button">${I.photo}<input class="pfile" type="file" accept="${has('videos') ? 'image/*,video/*' : 'image/*'}" multiple></label>
+          <label class="cbtn pbtn fbtn" aria-label="Add files" role="button" hidden>${I.clip}<input class="ffile" type="file" multiple></label>
           <textarea class="inbox" rows="1" placeholder="Message" enterkeyhint="enter" autocapitalize="sentences" aria-label="Message"></textarea>
           <button class="cbtn micbtn" data-act="mic" aria-label="Talk (Grok mic)">${I.mic}</button>
           <button class="send" data-act="send" aria-label="Send" disabled><span>${I.send}</span></button>
@@ -2194,7 +2197,7 @@
     let shots = []; // { key, url, name, file → blob (made smaller), state: 'up' | 'ok' | 'err', photoId, job }
     function paintShots() {
       photosEl.hidden = !shots.length;
-      photosEl.innerHTML = shots.map((p) => `<div class="shot ${p.state}${p.video ? ' vid' : ''}" data-key="${p.key}">${p.video ? `<video src="${p.url}#t=0.1" muted playsinline preload="metadata"></video>${p.state === 'up' ? `<em class="pct">${p.pct || 0}%</em>` : '<em class="vmark">▶</em>'}` : `<img src="${p.url}" alt="">`}<button class="shotx" data-act="shotx" aria-label="Remove photo">${I.close}</button>${p.state === 'up' ? '<i class="spin"></i>' : p.state === 'err' ? '<b>!</b>' : ''}</div>`).join('');
+      photosEl.innerHTML = shots.map((p) => `<div class="shot ${p.state}${p.video ? ' vid' : ''}${p.doc ? ' doc' : ''}" data-key="${p.key}">${p.doc ? `<u>${esc((/\.(\w{1,5})$/.exec(p.doc) || [0, 'file'])[1])}</u><s>${esc(p.doc)}</s>${p.state === 'up' ? `<em class="pct">${p.pct || 0}%</em>` : ''}` : p.video ? `<video src="${p.url}#t=0.1" muted playsinline preload="metadata"></video>${p.state === 'up' ? `<em class="pct">${p.pct || 0}%</em>` : '<em class="vmark">▶</em>'}` : `<img src="${p.url}" alt="">`}<button class="shotx" data-act="shotx" aria-label="${p.doc ? 'Remove file' : 'Remove photo'}">${I.close}</button>${p.state === 'up' ? '<i class="spin"></i>' : p.state === 'err' ? '<b>!</b>' : ''}</div>`).join('');
       // (a photo this phone can't draw, e.g. HEIC: a picture sign instead of a broken one; it still goes)
       $$('img', photosEl).forEach((i) => { i.onerror = () => { const x = document.createElement('i'); x.className = 'nopic'; x.textContent = '🖼️'; i.replaceWith(x); }; });
       $$('video', photosEl).forEach((i) => { i.onerror = () => { const x = document.createElement('i'); x.className = 'nopic'; x.textContent = '🎬'; i.replaceWith(x); }; });
@@ -2233,7 +2236,7 @@
     // (sent to the computer at once, so Send is quick; the made-smaller copy is kept: if the computer forgot it
     // (it restarted for an update, or the phone switched Mac ↔ Windows), Send uploads it again by itself)
     function upload(p) {
-      if (p.video) return uploadVideo(p);
+      if (p.video || p.doc) return uploadVideo(p);
       p.state = 'up'; p.photoId = null;
       p.job = (p.blob ? Promise.resolve(p.blob) : shrinkPhoto(p.file).then((b) => { p.blob = b; p.file = null; return b; }))
         .then((b) => api('POST', `/sessions/${encodeURIComponent(id)}/photo?name=${p.name}`, undefined, { raw: b, type: OKTYPE.test(b.type) || !has('anyphoto') ? (OKTYPE.test(b.type) ? b.type : 'image/jpeg') : (b.type || 'application/octet-stream'), timeout: 200000 }))
@@ -2255,7 +2258,7 @@
       p.state = 'up'; p.photoId = null; p.pct = 0; paintShots();
       const f = p.file; const up = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
       p.upId = up;
-      const at = `/sessions/${encodeURIComponent(id)}/file?upload=${up}`;
+      const what = p.doc ? 'File' : 'Video'; const at = `/sessions/${encodeURIComponent(id)}/file?upload=${up}${p.doc ? '&kind=file' : ''}`;
       const showPct = () => { const e = $(`.shot[data-key="${p.key}"] .pct`, photosEl); if (e) e.textContent = `${p.pct}%`; };
       p.job = (async () => {
         let r = { got: 0 }; let base = currentBase() || undefined; let fails = 0;
@@ -2265,9 +2268,9 @@
             if (r.finishing) await sleep(1500);
             r = r.finishing
               ? await api('GET', at, undefined, { base, timeout: 30000 })
-              : await api('POST', `${at}&offset=${r.got}&total=${f.size}&name=${encodeURIComponent(f.name || 'video')}&type=${encodeURIComponent(f.type || '')}`, undefined, { raw: f.slice(r.got, r.got + VIDEO_PIECE), timeout: 200000, base });
+              : await api('POST', `${at}&offset=${r.got}&total=${f.size}&name=${encodeURIComponent(p.doc || f.name || 'video')}&type=${encodeURIComponent(f.type || '')}`, undefined, { raw: f.slice(r.got, r.got + VIDEO_PIECE), timeout: 200000, base });
             fails = 0;
-            if (r.videoId) { p.photoId = r.videoId; p.state = 'ok'; return; }
+            if (r.videoId || r.fileId) { p.photoId = r.videoId || r.fileId; p.state = 'ok'; return; }
             p.pct = Math.min(99, Math.floor((r.got || 0) / f.size * 100)); showPct();
           } catch (e) {
             if (!e.offline || ++fails > 12) throw e;
@@ -2275,14 +2278,32 @@
             await sleep(Math.min(15000, 1500 * fails));
           }
         }
-      })().catch((e) => { p.state = 'err'; toast(e.offline ? 'Can\'t reach your computers. Video not added.' : `Video not added: ${e.message}`, 'err'); })
-        .then(() => { if (!shots.some((x) => x.video && x.state === 'up' && x !== p)) keepAwake(false); if (!p.gone) paintShots(); });
+      })().catch((e) => { p.state = 'err'; toast(e.offline ? `Can't reach your computers. ${what} not added.` : `${what} not added: ${e.message}`, 'err'); })
+        .then(() => { if (!shots.some((x) => (x.video || x.doc) && x.state === 'up' && x !== p)) keepAwake(false); if (!p.gone) paintShots(); });
       return p.job;
     }
     const isVideo = (f) => /^video\//.test(f.type || '') || (!f.type && /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i.test(f.name || ''));
-    function dropVideo(p) { p.gone = true; if (p.video && p.upId && p.state === 'up') api('DELETE', `/sessions/${encodeURIComponent(id)}/file?upload=${p.upId}`).catch(() => {}); }
+    function dropVideo(p) { p.gone = true; if ((p.video || p.doc) && p.upId && p.state === 'up') api('DELETE', `/sessions/${encodeURIComponent(id)}/file?upload=${p.upId}`).catch(() => {}); }
     const maxPhotos = () => (has('anyphoto') ? PHOTO_MAX : 20);
+    // Any file (owner 11 Dec 2026: "attach files onto a chat"): what isn't a photo or a video goes as it is, in pieces
+    // like a video, under its own name (lib/phone.js fileName, keep the two the same).
+    const fileName = (s) => { const n = String(s || '').replace(/[\x00-\x1f<>:"/\\|?*]/g, '_').replace(/^[. ]+|[. ]+$/g, '') || 'file'; const m = /\.\w{1,8}$/.exec(n); const ext = m ? m[0] : ''; return [...n.slice(0, n.length - ext.length)].slice(0, 60).join('') + ext; };
+    const isPhoto = (f) => /^image\/(jpe?g|png|gif|webp|hei[cf]|avif|bmp|tiff)/.test(f.type || '') || /\.(heic|heif|jpe?g|png|webp|gif|bmp|tiff?|avif)$/i.test(f.name || '') || (!f.type && !/\.\w{1,8}$/.test(f.name || ''));
     function addPhotos(files) {
+      if (has('files')) {
+        let list = [...files];
+        const big = list.find((f) => f.size > VIDEO_MAX); const none = list.find((f) => !f.size);
+        if (big) toast(`${isVideo(big) ? 'Video' : 'File'} not added: 4 GB at most.`, 'err'); else if (none) toast('That file is empty.', 'err');
+        list = list.filter((f) => f.size && f.size <= VIDEO_MAX);
+        if (shots.length + list.length > maxPhotos()) toast(`${maxPhotos()} photos at most in one message.`, 'err');
+        for (const f of list.slice(0, Math.max(0, maxPhotos() - shots.length))) {
+          const video = isVideo(f); const doc = !video && !isPhoto(f) ? fileName(f.name) : null;
+          const p = { key: Math.random().toString(36).slice(2), url: doc ? '' : URL.createObjectURL(f), file: f, video, doc, name: encodeURIComponent((f.name || 'photo').replace(/\.\w+$/, '')) };
+          shots.push(p); queueUpload(p);
+        }
+        paintShots();
+        return;
+      }
       // (Android hands some photos over without a type: kept, the computer works out what they are)
       const vidsOk = has('videos');
       const pics = [...files].filter((f) => (isVideo(f) ? vidsOk && f.size <= VIDEO_MAX : !f.type || /^image\//.test(f.type) || /\.(heic|heif|jpe?g|png|webp|gif|bmp|tiff?|avif)$/i.test(f.name || '')));
@@ -2294,11 +2315,21 @@
       }
       paintShots();
     }
-    $('.pbtn', el).addEventListener('click', () => { pfile.accept = has('videos') ? 'image/*,video/*' : 'image/*'; }); // (a chat opened before the computer said what it can do)
+    // (iPhone: one 📎, its own menu offers the photos, the camera and the files. Android's menu for "anything" hides the
+    // photos, so there the photo button stays and 📎 sits beside it)
+    const ffile = $('.ffile', el); const phbtn = $('.phbtn', el); const fbtn = $('.fbtn', el); const ANDROID = /Android/i.test(navigator.userAgent);
+    function paintPick() {
+      const any = has('files');
+      fbtn.hidden = !(any && ANDROID);
+      if (any && !ANDROID) { if (pfile.hasAttribute('accept')) { pfile.removeAttribute('accept'); phbtn.setAttribute('aria-label', 'Add photos or files'); phbtn.replaceChild(document.createRange().createContextualFragment(I.clip), $('svg', phbtn)); } } else pfile.accept = has('videos') ? 'image/*,video/*' : 'image/*';
+    }
+    paintPick();
+    ffile.addEventListener('change', () => { if (ffile.files && ffile.files.length) addPhotos(ffile.files); ffile.value = ''; });
+    phbtn.addEventListener('click', paintPick); // (a chat opened before the computer said what it can do)
     pfile.addEventListener('change', () => { if (pfile.files && pfile.files.length) addPhotos(pfile.files); pfile.value = ''; });
     // (a photo copied on the phone, then Paste in the box: added like a picked one)
     box.addEventListener('paste', (e) => {
-      const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter((x) => x.kind === 'file' && /^(image|video)\//.test(x.type)).map((x) => x.getAsFile()).filter(Boolean);
+      const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter((x) => x.kind === 'file' && (has('files') || /^(image|video)\//.test(x.type))).map((x) => x.getAsFile()).filter(Boolean);
       if (!fl.length) return;
       e.preventDefault(); addPhotos(fl);
     });
@@ -2507,17 +2538,17 @@
       const text = box.value;
       if (!text.trim() && !shots.length) return;
       const sent = shots; // (photos still on their way are waited for)
-      if (sent.some((x) => x.state === 'up')) { sent.forEach((x) => { x.keep = true; }); sendBtn.disabled = true; toast(sent.some((x) => x.video) ? 'Sending the video…' : 'Sending the photos…'); await Promise.all(sent.map((x) => x.job)); }
-      if (sent.some((x) => x.state === 'err')) { grow(); toast(sent.some((x) => x.video) ? 'A photo or video didn\'t make it. Remove it (✕) or add it again.' : 'A photo didn\'t make it. Remove it (✕) or add it again.', 'err'); return; }
+      if (sent.some((x) => x.state === 'up')) { sent.forEach((x) => { x.keep = true; }); sendBtn.disabled = true; toast(sent.some((x) => x.doc) ? 'Sending the files…' : sent.some((x) => x.video) ? 'Sending the video…' : 'Sending the photos…'); await Promise.all(sent.map((x) => x.job)); }
+      if (sent.some((x) => x.state === 'err')) { grow(); toast(sent.some((x) => x.doc) ? 'A photo or file didn\'t make it. Remove it (✕) or add it again.' : sent.some((x) => x.video) ? 'A photo or video didn\'t make it. Remove it (✕) or add it again.' : 'A photo didn\'t make it. Remove it (✕) or add it again.', 'err'); return; }
       if (shots !== sent) return; // (changed meanwhile)
-      const media = () => { const ph = sent.filter((x) => !x.video).map((x) => x.photoId); const vi = sent.filter((x) => x.video).map((x) => x.photoId); return { ...(ph.length ? { photos: ph } : {}), ...(vi.length ? { videos: vi } : {}) }; };
-      const photos = sent.filter((x) => !x.video); const videos = sent.filter((x) => x.video);
+      const media = () => { const ph = sent.filter((x) => !x.video && !x.doc).map((x) => x.photoId); const fi = sent.filter((x) => x.doc).map((x) => x.photoId); const vi = sent.filter((x) => x.video).map((x) => x.photoId); return { ...(ph.length ? { photos: ph } : {}), ...(vi.length ? { videos: vi } : {}), ...(fi.length ? { files: fi } : {}) }; };
+      const photos = sent.filter((x) => !x.video && !x.doc); const videos = sent.filter((x) => x.video);
       shots = []; paintShots();
       box.value = '';
       grow();
       lsSet(draftKey, '');
       const userTexts = chat.messages.filter((m) => m.role === 'user').map((m) => (m.text || '').trim());
-      const label = [text.trim(), photos.length ? `[${photos.length} image${photos.length > 1 ? 's' : ''}]` : '', videos.length ? `[${videos.length} video${videos.length > 1 ? 's' : ''}]` : ''].filter(Boolean).join('\n'); // (as the chat shows it)
+      const label = [text.trim(), photos.length ? `[${photos.length} image${photos.length > 1 ? 's' : ''}]` : '', videos.length ? `[${videos.length} video${videos.length > 1 ? 's' : ''}]` : '', ...sent.filter((x) => x.doc).map((x) => `📎 ${x.doc}`)].filter(Boolean).join('\n'); // (as the chat shows it)
       const mid = newMid(); const t0 = Date.now();
       const p = { text: label, sentAt: Date.now(), status: 'sending', baseCount: userTexts.filter((t) => t === label).length, mid };
       const list = pendingBySession.get(id) || [];
@@ -2532,7 +2563,7 @@
         const body = () => ({ text, mid, ...media() });
         try { r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, body(), promptOpts(body())); } catch (e) {
           // (the computer forgot the photos: restarted for an update, or the phone switched Mac ↔ Windows: up again, once)
-          if (!sent.length || !/(photo|video) was lost/i.test(e.message || '')) throw e;
+          if (!sent.length || !/(photo|video|file) was lost/i.test(e.message || '')) throw e;
           await Promise.all(sent.map(upload));
           if (sent.some((x) => x.state !== 'ok')) throw new Error('a photo didn\'t make it. Remove it (✕) or add it again.');
           outbox.add({ mid, id, text, media: media(), at: t0 }); // (the new photo ids)
