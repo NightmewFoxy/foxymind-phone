@@ -414,12 +414,19 @@ details.toolrun .tools { margin: 0 0 4px; border-left: 0; }
 .qq { font-size: 17px; font-weight: 650; color: var(--text); line-height: 1.3; margin-bottom: 10px; }
 .qopts { display: flex; flex-direction: column; gap: 7px; }
 .qopt { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 46px; padding: 11px 12px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line-2); color: var(--text); text-align: left; font-size: 16px; line-height: 1.3; transition: transform .08s, opacity .12s; }
-.qopt:first-child { background: var(--blue); border-color: transparent; color: #fff; }
+.qopts:not(.many) .qopt:first-child { background: var(--blue); border-color: transparent; color: #fff; }
 .qopt:active, .qopt.picked { transform: scale(.98); background: var(--accent); color: var(--accent-ink); }
 .qn { flex: none; width: 22px; height: 22px; border-radius: 6px; background: rgba(255,255,255,.12); display: grid; place-items: center; font: 700 13px var(--mono); margin-top: 1px; }
 .ql { flex: 1; min-width: 0; font-weight: 600; word-break: break-word; }
 .ql small { display: block; margin-top: 3px; font-weight: 450; font-size: 13.5px; opacity: .75; }
 .qcard.busy .qopt:not(.picked) { opacity: .45; }
+.qof { margin-left: auto; color: var(--text-3); font-weight: 600; letter-spacing: 0; }
+.many .qn { background: transparent; border: 2px solid rgba(255,255,255,.35); }
+.many .qopt.on { border-color: var(--blue); } .many .qopt.on .qn { background: var(--blue); border-color: var(--blue); color: #fff; }
+.qnav { display: flex; gap: 8px; margin-top: 10px; }
+.qgo { flex: 1; min-height: 46px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line-2); color: var(--text); font-size: 16px; font-weight: 650; }
+.qgo.next { background: #fff; border-color: #fff; color: #000; }
+.qgo.picked, .qgo:active { opacity: .6; }
 .qfoot { margin-top: 8px; font-size: 13px; color: var(--text-3); text-align: center; }
 
 /* ---------- folders ---------- */

@@ -371,7 +371,7 @@
     'No folders yet': '还没有文件夹', 'Resume a chat': '继续以前的对话', 'No earlier chats in this folder.': '这里还没有以前的对话。', "Couldn't load chats": '对话加载不了',
     'Try again': '再试一次', 'Or start': '或者开始', 'Open': '打开', 'No messages yet': '还没有消息', 'Type below to start.': '在下面打字开始。', 'Show earlier messages': '看更早的消息',
     "It's asking you something": '它在问你', 'Answer with the keys below, or type a reply': '点下面的按钮回答，或者打字回复', 'See it on the Terminal tab': '在「终端」里看',
-    'Or type a different answer below.': '或者在下面打别的回答。', 'Answered': '已回答', 'Claude asks': 'Claude 在问', 'Claude asks me something': 'Claude 在问我',
+    'Or type a different answer below.': '或者在下面打别的回答。', 'Answered': '已回答', '‹ Back': '‹ 上一题', 'Next ›': '下一题 ›', 'Review ›': '检查 ›', 'Submit': '提交', 'Send these answers?': '提交这些回答？', 'Submit answers': '提交回答', 'Cancel': '取消', 'Type something else': '打别的回答', 'Claude asks': 'Claude 在问', 'Claude asks me something': 'Claude 在问我',
     "The session's terminal, live, as on your computer. You rarely need it: the Chat has everything, and questions show up there as buttons.": '电脑上的画面。一般不需要看：「聊天」里什么都有。',
     'Only photos can be added here.': '这里只能加照片。', 'Sending the photos…': '正在发送照片…', 'Window closed. Its memory is freed.': '对话已经关掉了。',
     'Restarting… same conversation.': '正在重新开始…还是同一个对话。', 'Same conversation, fresh process': '同一个对话，重新开始', 'It moved on to a fresh window. Carrying on there.': '换到一个新的对话继续了。',
@@ -1458,7 +1458,9 @@
   // Reads the last numbered list on the screen: "❯ 1. Yes", "  2. Yes, and don't ask again…", "  3. No… (esc)".
   function parseQuestion(text) {
     const lines = String(text || '').split('\n').map((l) => l.replace(/[│╭╮╰╯┌┐└┘]/g, ' ').replace(/\s+$/, ''));
-    const OPT = /^(\s*)([❯>›→]?)\s*(\d)\.\s+(\S.*)$/;
+    const OPT = /^(\s*)([❯>›→↑↓]?)\s*(\d)\.\s+(\S.*)$/; // (↑ ↓: more options that way, in a small window)
+    let tabs = false; // (several questions at once: a row with their names on top, "Ask  Colour ✔  Fruit  Submit")
+    for (let i = Math.max(0, lines.length - 60); i < lines.length; i++) if (/^\s*Ask(\s+·\s|\s{2,})\S/.test(lines[i])) { if (/\s{2}Submit$/.test(lines[i])) tabs = true; lines[i] = ''; }
     let last = -1;
     for (let i = lines.length - 1; i >= Math.max(0, lines.length - 60); i--) if (OPT.test(lines[i])) { last = i; break; }
     if (last < 0) return null;
@@ -1466,16 +1468,24 @@
     for (let i = last; i >= Math.max(0, last - 40); i--) { const m = OPT.exec(lines[i]); if (m && m[3] === '1') { first = i; break; } }
     if (first < 0) return null;
     const options = []; let cur = null;
-    const isFooter = (t) => /Enter to (select|confirm)|Esc to (cancel|go back)|↑\/↓|Tab to/i.test(t);
+    const isFooter = (t) => /Enter to (select|confirm|submit)|Esc to (cancel|go back)|↑\/↓|Tab to|^\+\d+ more option/i.test(t);
     for (let i = first; i < lines.length; i++) {
       const t = lines[i].trim();
       const m = OPT.exec(lines[i]);
       if (m && Number(m[3]) === options.length + 1) { cur = { n: m[3], label: m[4].replace(/\s*\((esc|y|n)\)\s*$/i, '').trim(), desc: '' }; options.push(cur); continue; }
       if (i > last && (!t || isFooter(t))) break;
       if (!t || /^[─━—-]{3,}$/.test(t) || isFooter(t)) continue;
+      if (/^(❯\s*)?(Next|Submit)$/.test(t) && options.some((o) => /^\[.\]/.test(o.label))) continue; // (the row under a tick-many list)
       if (cur) cur.desc += (cur.desc ? ' ' : '') + t;
     }
     if (options.length < 2) return null;
+    // ticks: "[✔] Apple" (tick many) or "Blue ✔" (the answer it has, when you come back to it)
+    const multi = options.some((o) => /^\[.\]/.test(o.label));
+    for (const o of options) {
+      const m = /^\[(.)\]\s*(.*)$/.exec(o.label);
+      if (m) { o.on = m[1] !== ' '; o.label = m[2]; } else if (/\s✔$/.test(o.label)) { o.on = true; o.label = o.label.replace(/\s+✔$/, ''); }
+    }
+    const review = options.length === 2 && /^Submit answers$/.test(options[0].label) && /^Cancel$/.test(options[1].label);
     // the question (and what it's about) = the text blocks just above the options
     const blocks = []; let blk = [];
     for (let i = first - 1; i >= Math.max(0, first - 24) && blocks.length < 3; i--) {
@@ -1486,6 +1496,7 @@
     }
     if (blk.length && blocks.length < 3) blocks.push(blk);
     if (!blocks.length) return null;
+    if (review) return { question: 'Send these answers?', context: blocks.reverse().map((b) => b.filter((t) => !/^(.*✔\s+)?Submit$/.test(t)).join('\n')).filter(Boolean).join('\n'), options, tabs: true, review };
     // the question = the last line ending in "?" (else the nearest block); everything else = what it is about
     const all = blocks.reverse().map((b) => b.map((t) => t.replace(/^[›☐❯]\s*/, '')));
     let qi = -1; let qj = -1;
@@ -1493,8 +1504,27 @@
     let question;
     if (qi >= 0) { question = all[qi][qj]; all[qi].splice(qj, 1); } else question = all.pop().join(' ');
     const context = all.filter((b) => b.length).map((b) => b.join('\n')).join('\n\n');
-    return { question, context, options };
+    return { question, context, options, tabs, multi };
   }
+  // Where Claude's ❯ is in its question: an option's number, 'end' (the Next / Submit row), or null.
+  function askCursor(text) {
+    const l = String(text || '').split('\n');
+    for (let i = l.length - 1; i >= Math.max(0, l.length - 40); i--) {
+      const m = /^[\s│]*❯\s*(?:(\d)\.|(Next|Submit)\s*│?\s*$)/.exec(l[i]);
+      if (m) return m[1] ? Number(m[1]) : 'end';
+    }
+    return null;
+  }
+  // The options it shows, by number: { label, on } (a small window shows only some, "↑ 3. [ ] Plum")
+  function askRows(text) {
+    const rows = {}; const l = String(text || '').split('\n');
+    for (let i = Math.max(0, l.findLastIndex((x) => /[─━]{8,}/.test(x))); i < l.length; i++) {
+      const m = /^[\s│]*[❯↑↓]?\s*(\d)\.\s+(?:\[(.)\]\s*)?(\S.*?)\s*│?\s*$/.exec(l[i]);
+      if (m) rows[m[1]] = { label: m[3].replace(/\s+✔$/, ''), on: m[2] ? m[2] !== ' ' : /\s✔$/.test(m[3]) };
+    }
+    return rows;
+  }
+  const askTyping = (text) => /ctrl\+gtoedit/i.test(String(text || '').replace(/\s+/g, '')); // (❯ is in its "Type something else" row: keys are letters there)
   const pendingBySession = new Map(); // id -> [{ text, sentAt, status, baseCount }]
 
   // Messages on their way, kept on the phone until a computer says it has them (owner 8 Dec 2026: "if i click send and
@@ -1676,7 +1706,7 @@
     const newPill = $('.newpill', el);
     const keysEl = $('.keys', el);
     const qcard = $('.qcard', el);
-    let q = null; let qSig = ''; let qLoop = null; let qBusy = false; let qHold = null; // (qHold: a typed answer on its way: { question, until })
+    let q = null; let qSig = ''; let qLoop = null; let qBusy = false; let qTimer = null; const qTicks = {}; let qHold = null; // (qHold: a typed answer on its way: { question, until })
     let wrap = lsGet('termWrap') !== '0';
     const shown = (t) => (wrap ? String(t || '').replace(/[─━═]{12,}/g, '────────────') : t) || ' '; // wrapped long rules = noise
     const paintWrap = () => { term.textContent = shown(screen.text); term.classList.toggle('wrap', wrap); $('[data-act="wrap"]', el).textContent = wrap ? 'Wrap: on' : 'Wrap: off'; };
@@ -2123,48 +2153,117 @@
     // ----- a question on screen → buttons -----
     async function fetchQuestion() {
       const r = await api('GET', `/sessions/${encodeURIComponent(id)}/screen?lines=60`);
-      showQuestion(parseQuestion(r.text) || askFromChat(r.text));
+      showQuestion(readQuestion(r.text));
     }
-    // A small window on the computer can push the options off its screen: then the question comes from the chat log
-    // (server `ask`), shown only while the question box is still up on screen.
-    function askFromChat(text) {
+    // The question on screen, completed from the chat log (server `ask`): all its options (a small window on the computer
+    // cuts them off), which of how many it is, and whether several can be ticked.
+    function readQuestion(text) {
+      const p = parseQuestion(text);
+      if (p && p.review) return p;
       const a = chat.ask;
       const flat = String(text || '').replace(/\s+/g, '');
-      if (!a || !a.questions || !a.questions.length || !/Entertoselect|Esctocancel|tonavigate/i.test(flat)) return null;
-      const seen = (t) => { const k = String(t || '').replace(/\s+/g, '').slice(0, 14); return k.length > 2 && flat.includes(k); };
-      const cur = a.questions.find((x) => x.options.some((o) => seen(o.label) || seen(o.desc)) || seen(x.question)) || a.questions[0];
-      return { question: cur.question, context: '', options: cur.options.map((o, i) => ({ n: String(i + 1), label: o.label, desc: o.desc })) };
+      if (!a || !a.questions || !a.questions.length || !/Entertoselect|Esctocancel|tonavigate/i.test(flat)) return p;
+      const key = (t) => String(t || '').replace(/\s+/g, '');
+      const seen = (t) => { const k = key(t).slice(0, 14); return k.length > 2 && flat.includes(k); };
+      // (the last one on screen: the prompt above may name them all)
+      const whole = a.questions.map((x) => [flat.lastIndexOf(key(x.question)), x]).filter((x) => x[0] >= 0).sort((x, y) => y[0] - x[0]);
+      let cur = whole.length ? whole[0][1] : null;
+      if (!cur && p) return p; // (another question: a permission, or a log not read yet)
+      if (!cur) cur = a.questions.find((x) => x.options.some((o) => seen(o.label) || seen(o.desc)) || seen(x.question)) || a.questions[0];
+      // (ticks: what it shows now, and for options scrolled out of a small window what it showed last)
+      const rows = askRows(text); const mk = `${a.id}:${a.questions.indexOf(cur)}`;
+      const mem = qTicks[mk] = qTicks[mk] || {};
+      if (!whole.length || Object.keys(rows).length) for (const k of Object.keys(rows)) mem[k] = rows[k];
+      const row = (k) => mem[k] || {};
+      const options = cur.options.map((o, i) => ({ n: String(i + 1), label: o.label, desc: o.desc, on: !!row(String(i + 1)).on }));
+      const n = String(options.length + 1);
+      options.push({ n, label: row(n).label || 'Type something else', desc: '', on: !!row(n).on, type: true });
+      return { question: cur.question, context: '', options, multi: !!cur.multi, tabs: a.questions.length > 1, at: a.questions.indexOf(cur), of: a.questions.length };
     }
     function showQuestion(nq) {
       const sig = nq ? JSON.stringify(nq) : '';
       if (sig === qSig) return;
-      qSig = sig; q = nq; qBusy = false;
+      qSig = sig; q = nq; qBusy = false; clearTimeout(qTimer);
       // (a typed answer on its way: its words show in the "Type something" row, so the card changes, but taps stay off until
       // the next question; a tap there typed "4" into the answer, owner 8 Dec 2026)
       if (qHold && (!q || q.question !== qHold.question || Date.now() > qHold.until)) qHold = null;
       qcard.hidden = !q;
       qcard.classList.toggle('busy', !!qHold);
       if (q) {
-        qcard.innerHTML = `<div class="qhead"><i></i>${meta && meta.provider === 'codex' ? 'Codex asks' : 'Claude asks'}</div>
+        // Back and Next (owner 13 Dec 2026: "theres no next button to see the next questions"): a tick-many question never
+        // moves on by itself, and a lone one has a Submit row instead
+        const last = q.of && q.at === q.of - 1;
+        const nav = q.tabs || q.multi ? `<div class="qnav">${q.tabs && q.at !== 0 ? '<button class="qgo" data-go="back">‹ Back</button>' : ''}${q.review ? '' : `<button class="qgo next" data-go="next">${!q.tabs ? 'Submit' : last ? 'Review ›' : 'Next ›'}</button>`}</div>` : '';
+        qcard.innerHTML = `<div class="qhead"><i></i>${meta && meta.provider === 'codex' ? 'Codex asks' : 'Claude asks'}${q.of > 1 ? `<b class="qof">${q.at + 1} / ${q.of}</b>` : ''}</div>
           ${q.context ? `<pre class="qctx">${esc(q.context)}</pre>` : ''}
           <div class="qq">${esc(q.question)}</div>
-          <div class="qopts">${q.options.map((o) => `<button class="qopt" data-n="${o.n}"><span class="qn">${o.n}</span><span class="ql">${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span></button>`).join('')}</div>
-          <div class="qfoot">Or type a different answer below.</div>`;
+          <div class="qopts${q.multi ? ' many' : ''}">${q.options.map((o) => `<button class="qopt${o.on ? ' on' : ''}" data-n="${o.n}"><span class="qn">${o.on ? '✓' : q.multi ? '' : o.n}</span><span class="ql">${esc(o.label)}${o.desc && o.desc !== o.label ? `<small>${esc(o.desc)}</small>` : ''}</span></button>`).join('')}</div>
+          ${nav}${q.review ? '' : '<div class="qfoot">Or type a different answer below.</div>'}`;
       }
       paintHeader();
       requestAnimationFrame(() => { if (tab === 'chat' && atBottom) chatScroll.scrollTop = chatScroll.scrollHeight; });
     }
-    qcard.addEventListener('mousedown', (e) => { if (e.target.closest('.qopt')) e.preventDefault(); });
+    const qKey = (key) => api('POST', `/sessions/${encodeURIComponent(id)}/key`, { key });
+    const qScreen = async () => (await api('GET', `/sessions/${encodeURIComponent(id)}/screen?lines=60`)).text;
+    // One key, then the screen until it shows it (a busy computer takes seconds)
+    async function qStep(key, was) {
+      await qKey(key);
+      for (const t0 = Date.now(); Date.now() - t0 < 12e3;) { await new Promise((r) => setTimeout(r, 200)); const t = await qScreen(); if (t !== was) return t; }
+      return was;
+    }
+    // Claude's "Type something else" row takes every key as letters, and the Next / Submit row under a typed answer takes
+    // no numbers: ❯ goes back up to the options first. → the screen then, or null when the question is gone.
+    async function toOptions(question, text) {
+      for (let i = 0; i < 4; i++) {
+        const now = readQuestion(text);
+        if (!now || now.question !== question) return null;
+        if (!askTyping(text) && askCursor(text) !== 'end') return text;
+        text = await qStep('up', text);
+      }
+      return text;
+    }
+    // Before a typed answer: ❯ to the "Type something else" row (anywhere else Claude drops the letters)
+    async function toTypeRow() {
+      const x = q && q.options.find((o) => o.type);
+      if (!x) return;
+      const many = q.multi; let text = await qScreen();
+      for (let i = 0; i < 12; i++) {
+        const now = readQuestion(text);
+        if (!now || now.question !== qHold.question) return;
+        if (askTyping(text)) { if (now.options.some((o) => o.type && o.on)) await qKey('space'); return; } // (words there already: these go after them)
+        const at = askCursor(text);
+        if (at == null) return;
+        text = await qStep(!many ? x.n : at === 'end' || at > Number(x.n) ? 'up' : 'down', text);
+        if (!qHold) return;
+      }
+    }
+    qcard.addEventListener('mousedown', (e) => { if (e.target.closest('.qopt, .qgo')) e.preventDefault(); });
     qcard.addEventListener('click', async (e) => {
-      const b = e.target.closest('.qopt');
-      if (!b || qBusy || (qHold && Date.now() < qHold.until)) return;
+      const b = e.target.closest('.qopt, .qgo');
+      if (!b || !q || qBusy || (qHold && Date.now() < qHold.until)) return;
+      const opt = b.dataset.n && q.options.find((o) => o.n === b.dataset.n);
+      if (opt && opt.type && !(q.multi && opt.on)) { box.focus(); return; } // (his words go there when he sends them)
+      const asked = q;
       qBusy = true;
       qcard.classList.add('busy'); b.classList.add('picked');
+      const free = () => { qBusy = false; qcard.classList.remove('busy'); b.classList.remove('picked'); };
       try {
-        await api('POST', `/sessions/${encodeURIComponent(id)}/key`, { key: b.dataset.n });
-        toast('Answered');
+        // (never a key into a chat whose question is gone: ← in an empty box opens Claude's list of chats)
+        let text = await qScreen(); const now = readQuestion(text);
+        if (!now || now.question !== asked.question) { free(); showQuestion(now); return; }
+        if (b.dataset.go === 'next' && asked.multi) {
+          if (askTyping(text)) text = await qStep('down', text);
+          if (!asked.tabs && askCursor(text) !== 'end') text = await qStep('right', text); // (a lone tick-many: → goes to its Submit row)
+          await qKey(askCursor(text) === 'end' ? 'enter' : 'right');
+        } else {
+          if (!asked.review && await toOptions(asked.question, text) == null) { free(); return; }
+          await qKey(opt ? opt.n : b.dataset.go === 'back' ? 'left' : 'right');
+        }
+        if (!asked.multi && opt && !asked.tabs) toast('Answered');
+        // (no second key until the screen shows this one: a busy computer takes seconds, and a second tap would untick)
+        clearTimeout(qTimer); qTimer = setTimeout(() => { if (qBusy) free(); }, 15e3);
         setTimeout(() => { if (sessionsLoop) sessionsLoop.kick(); if (qLoop) qLoop.kick(); if (screenLoop) screenLoop.kick(); }, 400);
-      } catch (err) { qBusy = false; qcard.classList.remove('busy'); b.classList.remove('picked'); toast(err.offline ? 'Can\'t reach your computers' : `Not sent: ${err.message}`, 'err'); }
+      } catch (err) { free(); toast(err.offline ? 'Can\'t reach your computers' : `Not sent: ${err.message}`, 'err'); }
     });
     el.addEventListener('click', (e) => { if (e.target.closest('[data-act="wrap"]')) { wrap = !wrap; lsSet('termWrap', wrap ? '1' : '0'); paintWrap(); } });
 
@@ -2561,6 +2660,7 @@
       try {
         let r;
         const body = () => ({ text, mid, ...media() });
+        if (qHold) await toTypeRow();
         try { r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, body(), promptOpts(body())); } catch (e) {
           // (the computer forgot the photos: restarted for an update, or the phone switched Mac ↔ Windows: up again, once)
           if (!sent.length || !/(photo|video|file) was lost/i.test(e.message || '')) throw e;
@@ -2570,6 +2670,7 @@
           r = await api('POST', `/sessions/${encodeURIComponent(id)}/prompt`, body(), promptOpts(body()));
         }
         outSending.delete(mid); outbox.drop(mid);
+        if (qHold && q && q.multi && r && !r.queued) { qHold = null; if (!qBusy) qcard.classList.remove('busy'); } // (it's in, and this question stays up)
         p.status = r && r.queued ? 'queued' : 'sent';
         if (r && r.movedTo) { follow(r.movedTo); return; }
         if (tab === 'screen') toast(p.status === 'queued' ? 'Will send when it\'s ready' : 'Sent');
