@@ -316,8 +316,8 @@
     if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
     return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
   }
-  const COLOR_WORD = { blue: 'waiting', stopped: 'stopped', orange: 'working', half: 'still running', idle: 'idle', asleep: 'asleep', off: 'ended' };
-  const STATE_LABEL = { blue: 'Waiting for you', stopped: 'Stopped', orange: 'Working', half: 'Done · still running', idle: 'Idle', asleep: 'Asleep', off: 'Ended' };
+  const COLOR_WORD = { parked: 'parked', blue: 'waiting', stopped: 'stopped', orange: 'working', half: 'still running', idle: 'idle', asleep: 'asleep', off: 'ended' };
+  const STATE_LABEL = { parked: 'Parked', blue: 'Waiting for you', stopped: 'Stopped', orange: 'Working', half: 'Done · still running', idle: 'Idle', asleep: 'Asleep', off: 'Ended' };
   // The model and effort picker (a session's chip, and what a new chat starts on: Opus 5.5 at medium unless picked)
   const MODELS = [['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['fable', 'Fable 5.2']];
   const EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'xHigh'], ['max', 'Max']];
@@ -1123,7 +1123,9 @@
     { id: 'work', label: 'Working', colors: ['orange', 'half'] },
     { id: 'idle', label: 'Idle', colors: ['idle'] },
     { id: 'sleep', label: 'Asleep / ended', colors: ['asleep', 'off'], fold: true },
+    { id: 'parked', label: 'Parked', colors: [] }, // (green: the Mac's ✓, owner 15 Dec 2026; always last)
   ];
+  const shownColor = (s) => (s && s.parked ? 'parked' : s && s.color); // (parked shows green whatever it is doing)
   function groupOf(color) {
     for (const g of GROUPS) if (g.colors.includes(color)) return g.id;
     return 'sleep';
@@ -1276,7 +1278,7 @@
   }
 
   function sessionRow(s) {
-    const c = s.color || 'off';
+    const c = shownColor(s) || 'off';
     const when = s.since || s.lastOutputAt;
     const word = COLOR_WORD[c] || '';
     const meta = when ? `${word} ${age(when)}` : word;
@@ -1373,7 +1375,7 @@
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
         return;
       }
-      const by = { need: [], work: [], idle: [], sleep: [] };
+      const by = { need: [], work: [], idle: [], sleep: [], parked: [] };
       const ql = query.trim().toLowerCase();
       const match = (s) => !ql || `${s.title || ''} ${s.folder || ''}`.toLowerCase().includes(ql);
       const list0 = data.sessions.filter(match);
@@ -1383,7 +1385,7 @@
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
         return;
       }
-      for (const s of list0) by[groupOf(s.color)].push(s);
+      for (const s of list0) by[s.parked ? 'parked' : groupOf(s.color)].push(s);
       const sleepOpen = lsGet('sleepOpen') === '1' || !!ql;
       let html = '';
       for (const g of GROUPS) {
@@ -1788,7 +1790,7 @@
     // ----- header / state -----
     function paintHeader() {
       const s = meta;
-      const c = s ? s.color : null;
+      const c = s ? shownColor(s) : null;
       const cls = `topbar${c ? ` c-${c}` : ''}`;
       if (top.className !== cls) { top.className = cls; top.setAttribute('style', phase()); } // glow in step with the dots
       $('.t1', el).textContent = s ? (s.title || 'Untitled') : (Date.now() - openedAt < 20000 ? 'Starting…' : 'Session');
@@ -1844,7 +1846,7 @@
     // ----- → next waiting session (the Mac's fullscreen right arrow, owner 8 Dec 2026): blue + count when others
     // wait; none → back to the list. Order = the list's, after this one, wrapping round.
     const nextBtn = $('.nextw', el);
-    const needsMe = (x) => x.id !== id && (x.color === 'blue' || x.color === 'stopped');
+    const needsMe = (x) => x.id !== id && !x.parked && (x.color === 'blue' || x.color === 'stopped');
     function nextWaiting() {
       const l = data.sessions || []; const i = l.findIndex((x) => x.id === id);
       return l.slice(i + 1).concat(l.slice(0, Math.max(0, i))).find(needsMe) || null;
@@ -2774,6 +2776,7 @@
         h += actRow('restart', I.restart, 'Restart', { sub: 'Same conversation, fresh process' });
         if (!lock()) h += actRow('duplicate', I.copy2, 'Duplicate', { sub: 'A new, empty session of the same kind here' });
       }
+      if (has('park')) h += `<label class="act"><span class="aico park">${I.check || '✓'}</span><span class="alab">Park (green)<small>→ skips it; it sits at the bottom of the list</small></span><input type="checkbox" class="switch" data-act="park"${s.parked ? ' checked' : ''}></label>`;
       if (awake) h += `<label class="act"><span class="aico">${I.moon}</span><span class="alab">Keep awake<small>Never put to sleep when idle</small></span><input type="checkbox" class="switch" data-act="awake"${s.keepAwake ? ' checked' : ''}></label>`;
       h += actRow('sclose', I.xbig, 'Close window', { danger: true, sub: 'Frees its memory; resume later from its folder' });
       return h;
@@ -2875,6 +2878,19 @@
           if (act === 'sclose') { sh.close(); closeWindow(); }
         },
         async onChange(e) {
+          const pk = e.target.closest('[data-act="park"]');
+          if (pk) {
+            pk.disabled = true;
+            try {
+              await api('POST', `/sessions/${sid}/park`, { on: pk.checked });
+              if (meta) meta.parked = pk.checked;
+              { const x = (data.sessions || []).find((y) => y.id === id); if (x) x.parked = pk.checked; }
+              paintHeader(); paintNext(); if (sessionsLoop) sessionsLoop.kick();
+              toast(pk.checked ? 'Parked: → skips it' : 'Back in the list');
+            } catch (err) { pk.checked = !pk.checked; toast(err.offline ? 'Can\'t reach your computers' : err.message, 'err'); }
+            pk.disabled = false;
+            return;
+          }
           const sw = e.target.closest('[data-act="awake"]');
           if (!sw) return;
           sw.disabled = true;
