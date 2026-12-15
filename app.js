@@ -236,6 +236,8 @@
     // v6
     usage: '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 8h18M4 13h18M4 18h18" opacity=".35"/><path d="M4 8h12M4 13h7M4 18h15"/></svg>',
     bell: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 15.5V10a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z"/><path d="M9 19.5a2 2 0 0 0 4 0"/></svg>',
+    queue: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h12M3 9h12M3 13.5h6.5"/><path d="m12.5 11.5 2.5 2-2.5 2"/></svg>',
+    branch: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="4" r="1.9"/><circle cx="5" cy="14" r="1.9"/><circle cx="13" cy="6.5" r="1.9"/><path d="M5 6v6M13 8.4c0 3-3.2 3.1-6.6 4.4"/></svg>',
     more: '<svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor"><circle cx="4.5" cy="11" r="1.8"/><circle cx="11" cy="11" r="1.8"/><circle cx="17.5" cy="11" r="1.8"/></svg>',
     search: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="7" cy="7" r="4.8"/><path d="m10.6 10.6 3.6 3.6"/></svg>',
     xsmall: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l6 6M8 2 2 8"/></svg>',
@@ -1666,6 +1668,7 @@
         <div class="navrow">
           <button class="back" data-act="back" aria-label="Back to sessions">${I.back}</button>
           <div class="ttl"><div class="t1"></div><div class="t2row"><span class="statepill"></span><div class="t2"></div></div></div>
+          <button type="button" class="brpick" data-act="brpick" hidden aria-label="Main chat and its branches">${I.branch}<b></b></button>
           <button class="ibtn svfind" data-act="svfind" data-feat="find" aria-label="Find in this chat">${I.search}</button>
           <button class="ibtn svmore" data-act="svmore" data-feat="rename move account" aria-label="More for this session">${I.more}</button>
           <button class="ibtn closewin" data-act="close" aria-label="Close this window" title="Close window">${I.close}</button>
@@ -1683,9 +1686,10 @@
       <footer class="botbar composer">
         <div class="qcard" hidden></div>
         <div class="keys" hidden>${KEYS.map(([label, key, cls]) => `<button class="key ${cls || ''}" data-key="${key}" aria-label="${key}">${esc(label)}</button>`).join('')}</div>
+        <button type="button" class="qline" data-act="qopen" hidden><span class="qli">${I.queue}</span><b class="qlc"></b><span class="qlt"></span>${I.chev}</button>
         <div class="hint"></div>
         <div class="mpanel" hidden></div>
-        <div class="mbar" hidden><button class="mchip" data-act="mchip" aria-expanded="false" aria-label="Model and effort"><span class="ml"></span>${I.chev}</button><button class="enh" data-act="enhance" hidden aria-label="Enhance my prompt">${I.sparkle}<span>Enhance</span></button></div>
+        <div class="mbar" hidden><button class="mchip" data-act="mchip" aria-expanded="false" aria-label="Model and effort"><span class="ml"></span>${I.chev}</button><button class="enh" data-act="enhance" hidden aria-label="Enhance my prompt">${I.sparkle}<span>Enhance</span></button><button class="qadd" data-act="qadd" hidden aria-label="Queue this message for after this turn">${I.queue}<span>Queue</span></button></div>
         <div class="micline" hidden><span class="mdot"></span><span class="mtext">Listening…</span><button class="mcancel" data-act="mcancel" aria-label="Cancel recording">${I.close}</button></div>
         <div class="photos" hidden></div>
         <div class="sugg" hidden><button class="schip" data-act="sugg" aria-label="Use Claude's suggestion"><b>⇥</b><span></span></button></div>
@@ -1721,6 +1725,136 @@
     const mpanel = $('.mpanel', el);
     let mOpen = false; let mBusy = false; let mPicked = null; let mSig = '';
     const enhBtn = $('.enh', el);
+    const qaddBtn = $('.qadd', el);
+    // ----- ☰ Queued prompts (feature `queue`, the Mac pane's ☰, owner 15 Dec 2026): up to 3 prompts the computer sends
+    // one per finished turn, even with no FoxyMind window open. The same list the Mac shows (kept on the pane by the
+    // server). The ☰ line above the box shows it; "Queue" by the model chip adds the box's words while it works.
+    const Q_MAX = 3;
+    let qLocal = null; // { items, paused, at }: saved from here a moment ago (the list may not say so yet)
+    let qSheet = null; let qSave = null; let qSaving = Promise.resolve();
+    function canQueue() { return has('queue') && !lock() && !!meta && !!meta.claude && meta.color !== 'off'; }
+    function queueNow() {
+      if (qLocal && Date.now() - qLocal.at < 4000) return qLocal;
+      const x = meta && meta.queue;
+      return { items: (x && x.items) || [], paused: !!(x && x.paused), status: (x && x.status) || '' };
+    }
+    function paintQueue() {
+      const qline = $('.qline', el); if (!qline) return;
+      const qn = queueNow(); const n = qn.items.length;
+      const show = has('queue') && !!meta && n > 0;
+      qline.hidden = !show;
+      if (show) {
+        const st = qn.paused ? 'paused' : ((meta.queue && meta.queue.status) || 'sent when it finishes');
+        $('.qlc', qline).textContent = `${n} queued`;
+        $('.qlt', qline).textContent = st;
+        qline.classList.toggle('paused', !!qn.paused);
+      }
+      if (qSheet && qSheet.el.isConnected) paintQueueSheet();
+    }
+    async function putQueue(items, paused, editing) {
+      const clean = items.map((s) => String(s || '')).slice(0, Q_MAX);
+      while (clean.length && !clean[clean.length - 1].trim()) clean.pop();
+      qLocal = { items: clean.filter((s) => s.trim()), paused: !!paused, at: Date.now() };
+      paintQueue();
+      const run = async () => {
+        const r = await api('POST', `/sessions/${sid}/queue`, { items: clean, paused: !!paused, ...(editing ? { editing: true } : {}) });
+        const got = (r && r.queue) || { items: [], paused: false };
+        if (meta) meta.queue = got.items.length ? { ...(meta.queue || {}), items: got.items, paused: !!got.paused } : null;
+        qLocal = { ...got, at: Date.now() };
+        paintQueue();
+        return got;
+      };
+      qSaving = qSaving.then(run, run);
+      return qSaving;
+    }
+    // the box's words go in as the next free one (the box is emptied, as Send does)
+    async function addToQueue() {
+      const text = box.value.trim(); if (!text) return;
+      const qn = queueNow();
+      if (qn.items.length >= Q_MAX) { toast(`The queue holds ${Q_MAX}. Send or clear one first.`, 'err'); openQueue(); return; }
+      qaddBtn.disabled = true;
+      try {
+        await putQueue(qn.items.concat(text), qn.paused);
+        box.value = ''; lsSet(draftKey, ''); grow(); paintModel();
+        toast(`Queued (${qn.items.length + 1} of ${Q_MAX}). It goes in when this turn ends.`);
+      } catch (err) { toast(err.offline ? 'Can\'t reach your computers' : `Not queued: ${err.message}`, 'err'); }
+      qaddBtn.disabled = false;
+    }
+    qaddBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    qaddBtn.addEventListener('click', addToQueue);
+    function queueSheetHtml() {
+      const qn = queueNow(); const items = qn.items.slice();
+      while (items.length < Q_MAX) items.push('');
+      const st = qn.paused ? 'Paused' : (meta && meta.queue && meta.queue.status) || (qn.items.length ? 'Sent when it finishes its turn' : 'Nothing queued');
+      return `<div class="qsheet">
+        <div class="qst${qn.paused ? ' paused' : ''}"><i></i><span>${esc(st)}</span></div>
+        ${items.map((v, i) => `<label class="qslot"><b>${i + 1}</b><textarea class="qta" rows="2" data-i="${i}" placeholder="${i ? 'Then…' : 'When it finishes…'}" enterkeyhint="enter" autocapitalize="sentences">${esc(v)}</textarea></label>`).join('')}
+        <div class="qbtns"><button type="button" class="btn-sm" data-act="qclear">Clear</button><button type="button" class="btn-sm" data-act="qpause">${qn.paused ? 'Resume' : 'Pause'}</button><span class="sp"></span><button type="button" class="btn-sm qdone" data-act="qdone">Done</button></div>
+        <p class="sfoot">One goes in each time it finishes a turn, as the Mac's ☰. Held while its box has words in it or a question is open.</p>
+      </div>`;
+    }
+    // (the sheet follows the computer: a sent one moves up; never the box you're typing in)
+    function paintQueueSheet() {
+      const qn = queueNow();
+      const st = $('.qst', qSheet.body);
+      if (st) { st.classList.toggle('paused', !!qn.paused); $('span', st).textContent = qn.paused ? 'Paused' : (meta && meta.queue && meta.queue.status) || (qn.items.length ? 'Sent when it finishes its turn' : 'Nothing queued'); }
+      const p = $('[data-act="qpause"]', qSheet.body); if (p) p.textContent = qn.paused ? 'Resume' : 'Pause';
+      if (qSave || $$('.qta', qSheet.body).some((x) => x === document.activeElement)) return;
+      $$('.qta', qSheet.body).forEach((ta, i) => { const v = qn.items[i] || ''; if (ta.value !== v) ta.value = v; });
+    }
+    function openQueue() {
+      if (!has('queue')) return;
+      const slots = () => $$('.qta', qSheet.body).map((x) => x.value);
+      const flush = (editing) => { clearTimeout(qSave); qSave = null; return putQueue(slots(), queueNow().paused, editing).catch((err) => toast(err.offline ? 'Can\'t reach your computers' : `Queue not saved: ${err.message}`, 'err')); };
+      qSheet = sheet({
+        title: 'Queued prompts', sub: meta ? esc(meta.title || '') : '', html: queueSheetHtml(), cls: 'qsh',
+        async onClick(e, sh) {
+          const b = e.target.closest('button[data-act]'); if (!b) return;
+          if (b.dataset.act === 'qdone') { if (qSave) await flush(false); sh.close(); return; }
+          if (b.dataset.act === 'qclear') { clearTimeout(qSave); qSave = null; $$('.qta', sh.body).forEach((x) => { x.value = ''; }); await putQueue([], false).catch((err) => toast(err.message, 'err')); toast('Queue cleared'); return; }
+          if (b.dataset.act === 'qpause') { clearTimeout(qSave); qSave = null; const paused = !queueNow().paused; await putQueue(slots(), paused).catch((err) => toast(err.message, 'err')); toast(paused ? 'Queue paused' : 'Queue on again'); }
+        },
+        onClose() { if (qSave) flush(false); qSheet = null; },
+      });
+      // (typed: saved 0.6 s after the last key; "editing" asks the computer to wait a moment before sending item 1)
+      qSheet.body.addEventListener('input', (e) => { if (!e.target.closest('.qta')) return; clearTimeout(qSave); qSave = setTimeout(() => flush(true), 600); });
+      qSheet.body.addEventListener('focusout', (e) => { if (e.target.closest('.qta') && qSave) flush(false); });
+      const first = $$('.qta', qSheet.body).find((x) => !x.value.trim());
+      if (first) setTimeout(() => first.focus(), 300);
+    }
+
+    // ----- ⑂ Branches (feature `branch`, the Mac's "⑂ N ▾" by the name, owner 14 Dec 2026): the main chat and every
+    // branch of it (sessions' branchOf = the main chat's id); shown on any of them, a tap opens that one.
+    function branchFamily() {
+      const l = data.sessions || []; const s = meta || l.find((x) => x.id === id); if (!s) return [];
+      const root = s.branchOf || s.id;
+      const fam = l.filter((x) => x.id === root || x.branchOf === root);
+      return fam.length > 1 ? fam.sort((a, b) => ((b.id === root) - (a.id === root)) || ((a.branchAt || 0) - (b.branchAt || 0))) : [];
+    }
+    function paintBranch() {
+      const b = $('.brpick', el); if (!b) return;
+      const fam = has('branch') ? branchFamily() : [];
+      if (b.hidden !== !fam.length) b.hidden = !fam.length;
+      const n = fam.length ? String(fam.length) : ''; const nb = $('b', b); if (nb.textContent !== n) nb.textContent = n;
+    }
+    function openBranches() {
+      const fam = branchFamily(); if (!fam.length) return;
+      const root = fam[0].branchOf || fam[0].id; let bn = 0;
+      const rows = fam.map((x) => {
+        const tag = x.id === root ? 'Main' : `Branch ${++bn}`; const cur = x.id === id;
+        return actRow('brgo', `<span class="dot c-${shownColor(x)}"></span>`, `<span class="brtag">${tag}</span>${esc(x.title || 'Claude Code')}`, { data: ` data-go="${esc(x.id)}"`, sub: esc(STATE_LABEL[shownColor(x)] || ''), right: cur ? `<span class="tick">${I.check}</span>` : '' });
+      }).join('');
+      sheet({
+        title: 'Main chat and branches', sub: 'Each one carries on by itself', html: rows,
+        onClick(e, sh) {
+          const b = e.target.closest('[data-go]'); if (!b) return;
+          sh.close(true);
+          if (b.dataset.go === id) return;
+          navDir = 'push'; location.replace(`#/s/${encodeURIComponent(b.dataset.go)}`);
+        },
+      });
+    }
+
     let enhBusy = false;
 
     // ----- model and effort: a chip over the message box, its picker opens above it -----
@@ -1735,7 +1869,9 @@
       mchip.hidden = !show;
       const enhOn = has('enhance') && (enhBusy || !!box.value.trim()) && !(meta && meta.color === 'off');
       enhBtn.hidden = !enhOn;
-      mbar.hidden = !show && !enhOn;
+      const qaddOn = canQueue() && !!box.value.trim() && !!meta && (meta.color === 'orange' || meta.color === 'half');
+      qaddBtn.hidden = !qaddOn;
+      mbar.hidden = !show && !enhOn && !qaddOn;
       mpanel.hidden = !mOpen;
       const now = modelNow();
       $('.ml', mchip).textContent = modelLabel(now.model, now.effort) || 'Model';
@@ -1832,6 +1968,8 @@
       hint.className = `hint ${hc}`;
       hint.innerHTML = ht ? `<i></i>${esc(ht)}` : '';
       paintModel();
+      paintQueue();
+      paintBranch();
     }
     // This window was closed after handing over to a fresh one (its context filled up) or moving to the other computer:
     // carry on in that one, with what's typed in the box (owner 13 Oct and 6 Nov 2026: "Not sent: pane not found")
@@ -2776,6 +2914,8 @@
         h += actRow('restart', I.restart, 'Restart', { sub: 'Same conversation, fresh process' });
         if (!lock()) h += actRow('duplicate', I.copy2, 'Duplicate', { sub: 'A new, empty session of the same kind here' });
       }
+      if (has('branch') && !lock() && s.claude) h += actRow('branch', I.branch, 'Branch', { sub: 'A copy of this chat that knows everything so far; this one carries on' });
+      if (canQueue()) { const n = queueNow().items.length; h += actRow('queue', I.queue, 'Queued prompts', { sub: n ? `${n} waiting · sent one per finished turn` : `Up to ${Q_MAX}, sent one per finished turn`, right: I.chev }); }
       if (has('park')) h += `<label class="act"><span class="aico park">${I.check || '✓'}</span><span class="alab">Park (green)<small>→ skips it; it sits at the bottom of the list</small></span><input type="checkbox" class="switch" data-act="park"${s.parked ? ' checked' : ''}></label>`;
       if (awake) h += `<label class="act"><span class="aico">${I.moon}</span><span class="alab">Keep awake<small>Never put to sleep when idle</small></span><input type="checkbox" class="switch" data-act="awake"${s.keepAwake ? ' checked' : ''}></label>`;
       h += actRow('sclose', I.xbig, 'Close window', { danger: true, sub: 'Frees its memory; resume later from its folder' });
@@ -2875,6 +3015,16 @@
             });
             return;
           }
+          if (act === 'branch') {
+            await run(async () => {
+              const r = await api('POST', `/sessions/${sid}/branch`, {}, { timeout: 60000 });
+              sh.close(); toast('Branched: a copy beside it');
+              if (sessionsLoop) sessionsLoop.kick();
+              if (r && r.sessionId) go(`#/s/${encodeURIComponent(r.sessionId)}`, 'push');
+            });
+            return;
+          }
+          if (act === 'queue') { sh.close(true); openQueue(); return; }
           if (act === 'sclose') { sh.close(); closeWindow(); }
         },
         async onChange(e) {
@@ -2903,7 +3053,7 @@
         },
       });
     }
-    el.addEventListener('click', (e) => { if (e.target.closest('[data-act="svmore"]')) openMore(); else if (e.target.closest('[data-act="svfind"]')) openFind(); });
+    el.addEventListener('click', (e) => { if (e.target.closest('[data-act="svmore"]')) openMore(); else if (e.target.closest('[data-act="svfind"]')) openFind(); else if (e.target.closest('[data-act="brpick"]')) openBranches(); else if (e.target.closest('[data-act="qopen"]')) openQueue(); });
 
     return {
       el,
@@ -3140,10 +3290,42 @@
     const val = left == null ? 'Not known' : `${left}% left${reset ? ` · ${reset}` : ''}`;
     return `<div class="ubar ${lvl}"><span class="ul">${esc(short || (w && w.label) || '')}</span><span class="track"><i style="transform:scaleX(${left == null ? 0 : left / 100})"></i></span><span class="uv">${esc(val)}</span></div>`;
   }
+  // usage2 (15 Dec 2026, the window's Usage panel on the phone): week fate colours, rule tags, Finish the week,
+  // Fable only, Wait or buy?, Who used it, the RAM line, plan dates, and the sections in an order of his own.
+  const when = (ms) => clock(ms).replace(/^Today /, '');
+  const dayOf = (ms) => new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const USAGE_SECS = { claude: 'Claude', who: 'Who used it', other: 'Other' };
+  const usageOrder = () => { const o = (Array.isArray(store.usageOrder) ? store.usageOrder : []).filter((k) => USAGE_SECS[k]); return [...new Set([...o, ...Object.keys(USAGE_SECS)])]; };
+  // (the window's finishNowText, from the plan the Mac worked out: lib/finishweek.js decide)
+  function finishNow(f) {
+    if (f.pinned) return 'Now: you picked it with Use, so every session is on it; the plan waits.';
+    if (!f.planned) return 'Now: working out the plan…';
+    const d = f.decision;
+    if (!d) return 'Now: the week is used up, so it’s an ordinary account again till its weekly reset.';
+    if (!d.until || d.until <= Date.now()) return 'Now: moving on to the next step…';
+    const t = when(d.until);
+    if (d.why === 'burn') return `Now: in use, in full, till ${t}.`;
+    if (d.why === 'final') return `Now: in use till the weekly reset (${t}): everything left of the week gets used.`;
+    if (d.why === 'last') return `Now: in use till ${t}: the last ${f.last} min of this 5-hour use up the rest of it.`;
+    if (d.why === 'start') return `Now: in use for the first ${f.start}% of this 5-hour, then held till ${t}.`;
+    if (d.why === 'kick') return `Now: held till ${t}; one tiny message starts a 5-hour so it resets in the last 2 hours.`;
+    if (d.why === 'extra' || d.why === 'late') return `Now: in use to start a new 5-hour (${f.start}% of it): the end of the week alone can’t use up what’s left.`;
+    return `Now: held till ${t}.`;
+  }
+  function ruleTag(a) {
+    const f = a.finish;
+    if (f && f.on) { const d = f.decision; const use = d && /^(burn|final|last|start|extra|late)$/.test(d.why || ''); return `<span class="utag fin${use ? '' : ' dim'}" title="Finishing the week">⚑ ${d && d.until > Date.now() ? `${use ? 'in use' : 'holds'} till ${esc(when(d.until))}` : 'finishing week'}</span>`; }
+    const r = a.rule; if (!r) return '';
+    if (r.kind === 'ends' && r.at) return `<span class="utag first">using up · ends ${esc(dayOf(r.at))}</span>`;
+    if (r.kind === 'now' && r.at) return `<span class="utag first">now till ${esc(when(r.at))}</span>`;
+    if (r.kind === 'off' && r.at) return `<span class="utag skip">off till ${esc(when(r.at))}</span>`;
+    if (r.kind === 'from') return `<span class="utag skip">${r.at ? `from ${esc(when(r.at))}` : 'waits'}</span>`;
+    return '';
+  }
   function UsageView() {
     const el = screenEl('usage', `
       <header class="topbar">
-        <div class="brandrow"><h1>Usage</h1><button class="ibtn" data-act="urefresh" aria-label="Refresh usage">${I.refresh}</button></div>
+        <div class="brandrow"><h1>Usage</h1><button class="ibtn" data-act="uorder" data-feat="usage2" aria-label="Change the order">${I.more}</button><button class="ibtn" data-act="urefresh" aria-label="Refresh usage">${I.refresh}</button></div>
         <div class="subrow"><span class="uat"></span>${connPill()}</div>
         <div class="offline-slot">${offlineBanner()}</div>
       </header>
@@ -3153,7 +3335,9 @@
     const scroll = $('.scroll', el);
     const atEl = $('.uat', el);
     const open = new Set();
-    let unwatch = () => {}; let ul = null; let refreshing = false; let err = null; let resetting = null;
+    let unwatch = () => {}; let ul = null; let rl = null; let refreshing = false; let err = null; let resetting = null; let busy = null;
+    let advOpen = false; let ram = null; let who = null; let whoDays = 7; let whoErr = null;
+    const canSwitch = () => !lock() && !!(data.usage && data.usage.canChange !== false);
 
     function row(a, p) {
       const ws = a.windows || [];
@@ -3165,22 +3349,88 @@
       if (a.skipped) tags.push('<span class="utag skip">Skipped</span>');
       else {
         if (a.inUse) tags.push(`<span class="utag use">in use · ${a.inUse}</span>`);
-        if (a.usedFirst) tags.push('<span class="utag first">used first</span>');
+        const rt = ruleTag(a);
+        if (rt) tags.push(rt);
+        else if (a.usedFirst) tags.push('<span class="utag first">used first</span>');
         else if (a.next && !a.inUse) tags.push('<span class="utag nxt">next</span>');
         if (spent) tags.push('<span class="utag spent">used up</span>');
+        if ((a.resets || []).some((k) => k.now)) tags.push('<span class="utag go">↻ reset now</span>');
       }
       if (a.error) tags.push('<span class="utag errt">error</span>');
+      // (the window's red countdown in the last 4 days before a plan renews or ends)
+      const subH = a.renewsAt ? (a.renewsAt - Date.now()) / 3600000 : -1;
+      if (subH > 0 && subH < 96) tags.push(`<span class="utag spent">${subH >= 24 ? `${Math.floor(subH / 24)}d` : `${Math.max(1, Math.floor(subH))}h`}</span>`);
       const bars = isOpen ? ws.map((w) => ubar(w, w.label)).join('') : `${w5 ? ubar(w5, '5-hour') : ''}${wk ? ubar(wk, 'Week') : ''}`;
       // (14 Nov, owner: "unable to press reset buttons": the window's Reset buttons, always shown, one per kind)
       const rbtns = (a.resets || []).map((k) => `<button class="btn-sm ureset${k.now ? ' go' : ''}${resetting === k.acct ? ' busy' : ''}" data-reset="${esc(k.acct)}" data-grant="${esc(k.grantId)}" data-what="${esc(k.what)}" data-name="${esc(a.name)}" data-why="${esc(k.why || '')}" data-now="${k.now ? 1 : 0}"${resetting ? ' disabled' : ''}>${resetting === k.acct ? 'Resetting…' : `↻ ${k.kind === 'fable' ? 'Fable' : k.now ? 'Reset now' : 'Reset'}${k.left > 1 ? ` ×${k.left}` : ''}`}</button>`).join('');
+      const f = a.fate;
+      const facts = [];
+      if (f) facts.push(`<div class="ufact uf-${esc(f.c)}"><i></i>${f.c === 'green' ? `Week gets used up before ${f.ends ? 'the plan ends' : 'it resets'}` : `About ${f.waste}% of its week left unused when ${f.ends ? 'the plan ends' : 'it resets'}${f.c === 'yellow' ? ' (50/50)' : ''}`}</div>`);
+      if (a.renewsAt) facts.push(`<div class="ufact">${a.planEnds ? 'Plan ends' : 'Renews'} ${a.renewGuess ? '~' : ''}${esc(dayOf(a.renewsAt))}</div>`);
+      const rUse = (a.resets || []).filter((k) => k.endsAt).map((k) => `${k.kind === 'fable' ? 'Fable reset' : 'Reset'}: use by ${esc(dayOf(k.endsAt))}${k.why ? ` · ${k.now ? 'good time' : 'not yet'}: ${esc(k.why)}` : ''}`);
+      for (const t of rUse) facts.push(`<div class="ufact">${t}</div>`);
+      const fin = a.finish;
+      const many = p.provider === 'claude' && p.accounts.length > 1;
+      const finBox = has('finish') && many && fin && !a.skipped && (fin.on || fin.can) && canSwitch()
+        ? `<label class="ufin${fin.on ? ' on' : ''}"><span class="ufin-l"><b>Finish the week</b><small>${fin.on ? `Done by ${esc(when(fin.line))}` : 'Use all of it up by the weekly reset'}</small></span><input type="checkbox" class="switch" data-fin="${esc(a.id)}" data-name="${esc(a.name)}"${fin.on ? ' checked' : ''}${busy === `fin:${a.id}` ? ' disabled' : ''}></label>${fin.on ? `<p class="ufin-now">${esc(finishNow(fin))}</p>` : ''}`
+        : fin && fin.on ? `<p class="ufin-now">Finishing the week. ${esc(finishNow(fin))}</p>` : '';
       const more = isOpen ? `<div class="umore">
-          ${a.error ? `<p class="uerr">${esc(a.error)}</p>` : ''}
+          ${a.error ? `<p class="uerr">${esc(a.error)}</p>` : ''}${facts.join('')}${finBox}
           <div class="ufoot"><span>${a.updatedAt ? `Updated ${esc(age(a.updatedAt))} ago` : ''}${a.inUse ? ` · ${a.inUse} open session${a.inUse === 1 ? '' : 's'}` : ''}</span>${rbtns}
           <button class="btn-sm${a.skipped ? ' on' : ''}" data-skip="${esc(a.id)}" data-to="${a.skipped ? '0' : '1'}" data-name="${esc(a.name)}">${a.skipped ? 'Use again' : 'Skip'}</button></div></div>`
         : a.skipped || rbtns ? `<div class="umore"><div class="ufoot"><span></span>${rbtns}${a.skipped ? `<button class="btn-sm on" data-skip="${esc(a.id)}" data-to="0" data-name="${esc(a.name)}">Use again</button>` : ''}</div></div>` : '';
       return `<div class="urow${a.skipped ? ' skipped' : ''}${isOpen ? ' open' : ''}" data-acc="${esc(a.id)}">
-        <button type="button" class="uhead" data-act="utoggle" aria-expanded="${isOpen}"><span class="uname">${esc(a.name)}${a.plan ? `<span class="plan">${esc(a.plan)}</span>` : ''}</span><span class="utags">${tags.join('')}</span>${I.chev}</button>
+        <button type="button" class="uhead" data-act="utoggle" aria-expanded="${isOpen}"><span class="uname"><span class="un${f ? ` uf-${esc(f.c)}` : ''}">${esc(a.name)}</span>${a.plan ? `<span class="plan">${esc(a.plan)}</span>` : ''}</span><span class="utags">${tags.join('')}</span>${I.chev}</button>
         ${bars ? `<div class="ubars">${bars}</div>` : ''}${more}</div>`;
+    }
+    // Wait or buy? (lib/claudeadvice.js, the window's adviceHtml): the verdict, why, and the last 7 days on a tap
+    function adviceHtml(v) {
+      if (!v || !has('usage2')) return '';
+      const now = Date.now();
+      const head = v.verdict === 'wait' && v.nextBack ? (v.nextBack > now ? `Wait ${until(v.nextBack)}` : 'No need to buy') : v.head;
+      const tone = v.verdict === 'buy' ? 'buy' : v.verdict === 'wait' && v.nextBack > now ? 'wait' : 'ok';
+      const days = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+      const bars = (v.days || []).map((d, i, all) => `<div class="uadv-d${d.pct == null ? ' none' : d.pct > 100 ? ' over' : ''}"><i style="height:${d.pct == null ? 0 : Math.min(100, Math.round(d.pct / 1.5))}%"></i><span>${i === all.length - 1 ? 'now' : days[new Date(d.at).getDay()]}</span></div>`).join('');
+      const facts = [
+        v.outWeek != null && !v.guess ? `All out: <b>${v.outWeek ? `${v.outWeek} h` : 'never'}</b> in the last 7 days` : `Every account out: <b>${v.outHours ? `${v.outHours} h` : 'none'}</b> expected in the next 7 days`,
+        `Use: <b>${Math.round((v.ratio || 0) * 100)}%</b> of ${v.logins} plan${v.logins === 1 ? '' : 's'}’ size`,
+        v.plan ? `${esc(v.plan.names.join(' + '))}: $${v.plan.usd}/month` : '',
+        `Based on ${esc(v.basis)}${v.guess ? ' (sharper after 2 days)' : ''}`,
+      ].filter(Boolean).map((x) => `<div>${x}</div>`).join('');
+      return `<button type="button" class="uadv t-${tone}${advOpen ? ' open' : ''}" data-act="uadv" aria-expanded="${advOpen}">
+        <span class="uadv-h"><span class="uadv-k">Wait or buy?</span><b>${esc(head)}</b>${I.chev}</span>
+        ${v.line ? `<span class="uadv-l">${esc(v.line)}</span>` : ''}
+        ${advOpen ? `<span class="uadv-bars">${bars}<b class="uadv-line"></b></span><span class="uadv-f">${facts}</span>` : ''}</button>`;
+    }
+    function fableBtn(u) {
+      if (!has('fableonly') || !canSwitch()) return '';
+      return `<button type="button" class="ufable${u.fableOnly ? ' on' : ''}" data-act="ufable"${busy === 'fable' ? ' disabled' : ''}>${u.fableOnly ? 'Fable only ✓' : 'Fable only'}</button>`;
+    }
+    function whoHtml() {
+      if (!has('who')) return '';
+      const isOpen = !!store.whoOpen;
+      const pc = (n) => `${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10}%`;
+      const head = `<button type="button" class="glabel ugl${isOpen ? ' open' : ''}" data-act="uwho">Who used it ${I.chev}<span class="ugl-r">${who && !who.empty ? `bots ${pc(who.bots.week)} · you ${pc(who.typed.week)}` : ''}</span></button>`;
+      if (!isOpen) return head;
+      if (!who) return `${head}<div class="list"><div class="ltext">${whoErr ? `Couldn’t load: ${esc(whoErr)}` : 'Loading…'}</div></div>`;
+      if (who.empty) return `${head}<div class="list"><div class="ltext">Nothing counted yet.</div></div>`;
+      const span = who.days === 1 ? 'last 24 h' : `last ${who.days} days`;
+      const max = Math.max(1, ...who.employees.map((b) => b.week));
+      const item = (name, sub, v, five) => `<div class="uwho"><div class="uwho-h"><span>${esc(name)}</span><b>${pc(v)}</b></div><span class="track"><i style="transform:scaleX(${Math.min(1, v / max)})"></i></span><div class="uwho-s">${esc(sub)}${five != null ? ` · ${pc(five)} of a 5-hour, every 5 h` : ''}</div></div>`;
+      const projs = who.projects.map((p) => `<div class="uwho-p"><span>${esc(p.name)}</span><small>bots ${pc(p.bots)}</small><small>you ${pc(p.typed)}</small></div>`).join('');
+      return `${head}<div class="list uwholist">
+        <div class="useg"><button type="button" data-days="1" class="${who.days === 1 ? 'on' : ''}">Last 24 h</button><button type="button" data-days="7" class="${who.days === 7 ? 'on' : ''}">Last 7 days</button></div>
+        <p class="ufact">In the ${span}: everything used <b>${pc(who.total.week)}</b> of a Max 5x week, about <b>${pc(who.total.five)}</b> of a 5-hour every 5 hours. One full 5-hour ≈ ${pc(who.fiveShare)} of a 5x week.</p>
+        ${projs ? `<div class="usu-h">Projects</div>${projs}` : ''}
+        ${who.employees.length ? `<div class="usu-h">Bots and timers (nobody typing)</div>${who.employees.map((b) => item(b.name, `${b.project} · ${b.sessions} session${b.sessions === 1 ? '' : 's'}`, b.week, b.five)).join('')}` : ''}
+        ${who.chats.length ? `<div class="usu-h">Your chats</div>${who.chats.map((c) => item(c.prompt, `${c.project} · ${c.machine}`, c.week, c.five)).join('')}` : ''}
+        ${who.machine === 'Mac' && !who.windows ? '<p class="ufact">Windows not counted yet.</p>' : ''}
+      </div>`;
+    }
+    function ramHtml() {
+      const list = (ram && ram.length ? ram : (data.usage && data.usage.ram)) || [];
+      if (!has('ram') || !list.length) return '';
+      return `<div class="uram">${list.map((x) => `<span>${esc(x.name)} <b>${x.usedGB == null ? '–' : x.usedGB.toFixed(1)}</b><small>/${x.totalGB == null ? '?' : Math.round(x.totalGB)}</small></span>`).join('<i>·</i>')}<span class="ru">GB RAM used</span></div>`;
     }
     function render() {
       const u = data.usage;
@@ -3189,14 +3439,31 @@
         body.innerHTML = err ? `<div class="empty"><b>Couldn't load usage</b>${esc(err)}<button class="btn secondary" data-act="urefresh">Try again</button></div>` : '<div class="glabel">&nbsp;</div><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>';
         return;
       }
-      const ps = (u.providers || []).filter((p) => p.accounts && p.accounts.length && (!CLAUDE_ONLY || p.provider === 'claude'));
+      // (Codex: its usage only, as the window since 9 Dec; Grok stays hidden while CLAUDE_ONLY)
+      const ps = (u.providers || []).filter((p) => p.accounts && p.accounts.length && (!CLAUDE_ONLY || p.provider === 'claude' || (p.provider === 'codex' && has('usage2'))));
       if (!ps.length) { body.innerHTML = '<div class="empty"><b>No accounts</b>Sign in to Claude, Codex or Grok in FoxyMind on your Mac.</div>'; return; }
-      body.innerHTML = ps.map((p) => `<div class="glabel">${esc(p.name || p.provider)} <span class="n">· ${p.accounts.length}</span></div><div class="list ulist">${p.accounts.map((a) => row(a, p)).join('')}</div>`).join('')
-        ;
+      const list = (p) => `<div class="list ulist">${p.accounts.map((a) => row(a, p)).join('')}</div>`;
+      const cl = ps.find((p) => p.provider === 'claude');
+      const others = ps.filter((p) => p !== cl);
+      const secs = {
+        claude: cl ? `<div class="glabel">Claude <span class="n">· ${cl.accounts.length}</span>${fableBtn(u)}</div>${u.fableBack && has('usage2') ? `<p class="unote">Fable’s week ran out: chats are back on Opus till ${esc(when(u.fableBack.until))}.</p>` : ''}${adviceHtml(u.advice)}${list(cl)}` : '',
+        who: whoHtml(),
+        other: others.map((p) => `<div class="glabel">${esc(p.name || p.provider)} <span class="n">· ${p.accounts.length}</span></div>${list(p)}`).join(''),
+      };
+      body.innerHTML = ramHtml() + (has('usage2') ? usageOrder() : ['claude', 'other']).map((k) => secs[k] || '').join('');
     }
     async function load() {
       try { data.usage = await api('GET', '/usage'); err = null; } catch (e) { err = e.message; }
+      if (store.whoOpen && has('who')) loadWho();
       render();
+    }
+    async function loadWho() {
+      try { who = await api('GET', `/usage/who?days=${whoDays}`, undefined, { timeout: 25000 }); whoErr = null; } catch (e) { whoErr = e.message; }
+      render();
+    }
+    async function loadRam() {
+      if (!has('ram') || document.hidden) return;
+      try { const r = await api('GET', '/ram'); ram = r.ram || null; const n = $('.uram', body); if (n) n.outerHTML = ramHtml(); else render(); } catch (e) { /* the next one */ }
     }
     async function refresh() {
       if (refreshing) return;
@@ -3206,8 +3473,51 @@
       refreshing = false; if (b) b.classList.remove('spinning');
       render();
     }
+    function orderSheet() {
+      const rows = () => usageOrder().map((k, i, all) => `<div class="uord"><span>${esc(USAGE_SECS[k])}</span><button type="button" class="ibtn" data-mv="${k}" data-by="-1" aria-label="Move up"${i === 0 ? ' disabled' : ''}>${I.up}</button><button type="button" class="ibtn" data-mv="${k}" data-by="1" aria-label="Move down"${i === all.length - 1 ? ' disabled' : ''}>${I.down}</button></div>`).join('');
+      sheet({
+        title: 'Order', sub: 'Top to bottom on this phone', html: rows(),
+        onClick(e, sh) {
+          const b = e.target.closest('[data-mv]'); if (!b) return;
+          const o = usageOrder(); const i = o.indexOf(b.dataset.mv); const j = i + Number(b.dataset.by);
+          if (j < 0 || j >= o.length) return;
+          [o[i], o[j]] = [o[j], o[i]]; store.usageOrder = o; save();
+          sh.set('Order', rows(), 'Top to bottom on this phone'); render();
+        },
+      });
+    }
+    el.addEventListener('change', async (e) => {
+      const fi = e.target.closest('[data-fin]');
+      if (!fi || busy) return;
+      const on = fi.checked; const name = fi.dataset.name;
+      busy = `fin:${fi.dataset.fin}`; fi.disabled = true;
+      try {
+        const r = await api('POST', '/usage/finish', { accountId: fi.dataset.fin, on }, { timeout: 30000 });
+        if (r.usage) data.usage = r.usage; else await load();
+        toast(on ? `${name}: finishing the week` : `${name}: back to its rules`);
+      } catch (er) { fi.checked = !on; toast(er.offline ? 'Can’t reach your computers' : er.message, 'err'); }
+      busy = null; render();
+    });
     el.addEventListener('click', async (e) => {
       if (e.target.closest('[data-act="urefresh"]')) { refresh(); return; }
+      if (e.target.closest('[data-act="uorder"]')) { orderSheet(); return; }
+      if (e.target.closest('[data-act="uadv"]')) { advOpen = !advOpen; render(); return; }
+      if (e.target.closest('[data-act="uwho"]')) { store.whoOpen = !store.whoOpen; save(); render(); if (store.whoOpen) loadWho(); return; }
+      const dd = e.target.closest('.useg [data-days]');
+      if (dd) { whoDays = Number(dd.dataset.days); if (who) who.days = whoDays; render(); loadWho(); return; }
+      if (e.target.closest('[data-act="ufable"]')) {
+        if (busy) return;
+        const on = !(data.usage && data.usage.fableOnly);
+        if (on && !window.confirm('Start every session (yours and Claude-started) on Fable 5.2 medium, until you turn it off?')) return;
+        busy = 'fable'; render();
+        try {
+          const r = await api('POST', '/usage/fable', { on }, { timeout: 30000 });
+          if (r.usage) data.usage = r.usage; else if (data.usage) data.usage.fableOnly = on;
+          toast(on ? 'Fable only: every session starts on Fable 5.2 medium' : 'Fable only off');
+        } catch (er) { toast(er.offline ? 'Can’t reach your computers' : er.message, 'err'); }
+        busy = null; render();
+        return;
+      }
       const rb = e.target.closest('[data-reset]');
       if (rb) {
         if (resetting) return;
@@ -3253,8 +3563,9 @@
     }, { passive: true });
     return {
       el,
-      mounted() { unwatch = watchBars(el); render(); ul = loop(load, 60000); },
-      destroy() { if (ul) ul.stop(); unwatch(); },
+      mounted() { unwatch = watchBars(el); render(); ul = loop(load, 60000); rl = loop(loadRam, 10000); },
+      destroy() { if (ul) ul.stop(); if (rl) rl.stop(); unwatch(); },
+      onHello() { paintFeatures(el); render(); },
     };
   }
 
