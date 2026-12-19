@@ -737,6 +737,12 @@ body.kb .sv .seg { display: none; }
 .nextw.on { opacity: 1; background: var(--blue); border-color: transparent; color: #fff; box-shadow: 0 0 14px rgba(59,140,255,.7); }
 .nextw b { position: absolute; bottom: 5px; font-size: 10.5px; font-weight: 700; line-height: 1; }
 .nextw:active { transform: scale(.92); }
+/* ‹ back to the last session, above it */
+.prevw { position: absolute; right: calc(6px + var(--sar)); top: 50%; z-index: 15; width: 40px; height: 44px; margin-top: -80px; transition: top .15s; display: grid; place-items: center; border-radius: 20px; background: rgba(20,20,21,.7); border: 1px solid var(--blue); color: var(--blue); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.prevw[hidden] { display: none; }
+.prevw .chev { width: 10px; height: 17px; color: var(--blue); transform: scaleX(-1); }
+.prevw:active { transform: scale(.92); }
+.nextw.on .chev { color: #fff; }
 
 /* Find (⌘F): hits in chats, the word marked */
 .hrow { display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; text-align: left; padding: 10px 16px; min-height: 56px; }

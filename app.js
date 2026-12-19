@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '32';
+  const APP_VERSION = '33';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1650,8 +1650,12 @@
     return items;
   }
 
+  // Sessions opened, newest last (owner 19 Dec 2026: the left arrow goes back to the last session, orange or not). Kept over a restart.
+  const visits = (() => { try { const l = JSON.parse(lsGet('visits') || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } })();
+  const saveVisits = () => lsSet('visits', JSON.stringify(visits));
   function SessionView(id) {
     const openedAt = Date.now();
+    if (visits[visits.length - 1] !== id) { visits.push(id); if (visits.length > 30) visits.shift(); saveVisits(); }
     const meta0 = (data.sessions || []).find((s) => s.id === id) || null;
     let meta = meta0;
     let tab = null; // 'chat' | 'screen'
@@ -1682,6 +1686,7 @@
       <div class="scroll chatscroll can-stale"><div class="chat"></div></div>
       <div class="scroll screenscroll can-stale" hidden><div class="termhelp"><span>The session's terminal, live, as on your computer. You rarely need it: the Chat has everything, and questions show up there as buttons.</span><button class="btn-sm" data-act="wrap"></button></div><pre class="term"></pre><div class="termnote" hidden></div></div>
       <button class="newpill" hidden>${I.down}New messages</button>
+      <button type="button" class="prevw" data-act="prevw" aria-label="Last session" hidden>${I.chev}</button>
       <button type="button" class="nextw" data-act="nextw" aria-label="Next waiting session">${I.chev}<b></b></button>
       <div class="jump" hidden><button type="button" data-act="jup" aria-label="My previous prompt">${I.up}</button><button type="button" data-act="jdn" aria-label="My next prompt">${I.dn}</button></div>
       <footer class="botbar composer">
@@ -1985,6 +1990,18 @@
     // ----- → next waiting session (the Mac's fullscreen right arrow, owner 8 Dec 2026): blue + count when others
     // wait; none → back to the list. Order = the list's, after this one, wrapping round.
     const nextBtn = $('.nextw', el);
+    // ‹ above it: back to the session before this one (one that moved to a new window: where it is now)
+    const prevBtn = $('.prevw', el);
+    function lastVisit() {
+      const l = data.sessions || [];
+      for (let i = visits.length - 1; i >= 0; i--) { const v = visits[i]; const s = v !== id && l.find((x) => x.id === v || x.from === v || (x.was || []).includes(v)); if (s && s.id !== id) return { i, s }; }
+      return null;
+    }
+    prevBtn.addEventListener('click', () => {
+      const v = lastVisit(); if (!v) return;
+      visits.length = v.i; saveVisits();
+      navDir = 'pop'; location.replace(`#/s/${encodeURIComponent(v.s.id)}`);
+    });
     const needsMe = (x) => x.id !== id && !x.parked && !x.quiet && (x.color === 'blue' || x.color === 'stopped');
     function nextWaiting() {
       const l = data.sessions || []; const i = l.findIndex((x) => x.id === id);
@@ -1994,12 +2011,13 @@
       const n = (data.sessions || []).filter(needsMe).length;
       nextBtn.classList.toggle('on', n > 0);
       $('b', nextBtn).textContent = n || '';
+      prevBtn.hidden = !lastVisit();
       placeNext();
     }
     // (middle of the chat area, so a question card or the keyboard never covers it)
     function placeNext() {
       const r0 = el.getBoundingClientRect(); const a = top.getBoundingClientRect().bottom; const z = $('.composer', el).getBoundingClientRect().top;
-      if (z > a) nextBtn.style.top = `${Math.round((a + z) / 2 - r0.top)}px`;
+      if (z > a) nextBtn.style.top = prevBtn.style.top = `${Math.round((a + z) / 2 - r0.top)}px`;
     }
     if (window.ResizeObserver) { const ro = new ResizeObserver(placeNext); ro.observe(el); ro.observe(top); ro.observe($('.composer', el)); }
     nextBtn.addEventListener('click', () => {
