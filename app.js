@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '28';
+  const APP_VERSION = '32';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1125,9 +1125,10 @@
     { id: 'work', label: 'Working', colors: ['orange', 'half'] },
     { id: 'idle', label: 'Idle', colors: ['idle'] },
     { id: 'sleep', label: 'Asleep / ended', colors: ['asleep', 'off'], fold: true },
-    { id: 'parked', label: 'Parked', colors: [] }, // (green: the Mac's ✓, owner 15 Dec 2026; always last)
+    { id: 'parked', label: 'Parked', colors: [] }, // (green: the Mac's ✓, owner 15 Dec 2026)
+    { id: 'mum', label: 'Mum', colors: [], fold: true }, // (Mum looks after these: closed, never blue, owner 19 Dec 2026)
   ];
-  const shownColor = (s) => (s && s.parked ? 'parked' : s && s.color); // (parked shows green whatever it is doing)
+  const shownColor = (s) => (s && s.parked ? 'parked' : s && s.quiet && (s.color === 'blue' || s.color === 'stopped') ? 'idle' : s && s.color); // (parked shows green whatever it is doing)
   function groupOf(color) {
     for (const g of GROUPS) if (g.colors.includes(color)) return g.id;
     return 'sleep';
@@ -1284,7 +1285,7 @@
     const when = s.since || s.lastOutputAt;
     const word = COLOR_WORD[c] || '';
     const meta = when ? `${word} ${age(when)}` : word;
-    const sub = s.ask
+    const sub = s.ask && !s.quiet
       ? `<span class="askt">Asked you something</span><span class="fo">· ${esc(s.folder || '')}</span>`
       : `<span class="fo">${esc(s.folder || '')}</span>${machineTag(s)}`;
     return `<a class="srow" href="#/s/${encodeURIComponent(s.id)}" data-id="${esc(s.id)}">
@@ -1377,7 +1378,7 @@
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
         return;
       }
-      const by = { need: [], work: [], idle: [], sleep: [], parked: [] };
+      const by = { need: [], work: [], idle: [], sleep: [], parked: [], mum: [] };
       const ql = query.trim().toLowerCase();
       const match = (s) => !ql || `${s.title || ''} ${s.folder || ''}`.toLowerCase().includes(ql);
       const list0 = data.sessions.filter(match);
@@ -1387,15 +1388,15 @@
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
         return;
       }
-      for (const s of list0) by[s.parked ? 'parked' : groupOf(s.color)].push(s);
-      const sleepOpen = lsGet('sleepOpen') === '1' || !!ql;
+      for (const s of list0) by[s.quiet ? 'mum' : s.parked ? 'parked' : groupOf(s.color)].push(s);
       let html = '';
       for (const g of GROUPS) {
         const list = by[g.id];
         if (!list.length) continue;
         if (g.fold) {
-          html += `<button class="glabel ${g.id}${sleepOpen ? ' open' : ''}" data-act="fold" aria-expanded="${sleepOpen}">${I.chev.replace('class="chev"', 'class="chev" style="color:inherit"')}${g.label} <span class="n">· ${list.length}</span></button>`;
-          if (!sleepOpen) continue;
+          const isOpen = lsGet(`${g.id}Open`) === '1' || !!ql;
+          html += `<button class="glabel ${g.id}${isOpen ? ' open' : ''}" data-act="fold" data-g="${g.id}" aria-expanded="${isOpen}">${I.chev.replace('class="chev"', 'class="chev" style="color:inherit"')}${g.label} <span class="n">· ${list.length}</span></button>`;
+          if (!isOpen) continue;
         } else {
           html += `<div class="glabel ${g.id}">${g.label} <span class="n">· ${list.length}</span></div>`;
         }
@@ -1420,7 +1421,7 @@
     });
     groupsEl.addEventListener('click', (e) => {
       const f = e.target.closest('[data-act="fold"]');
-      if (f) { lsSet('sleepOpen', lsGet('sleepOpen') === '1' ? '' : '1'); render(); return; }
+      if (f) { const k = `${f.dataset.g}Open`; lsSet(k, lsGet(k) === '1' ? '' : '1'); render(); return; }
       const a = e.target.closest('a.srow');
       if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); }
     });
@@ -1984,7 +1985,7 @@
     // ----- → next waiting session (the Mac's fullscreen right arrow, owner 8 Dec 2026): blue + count when others
     // wait; none → back to the list. Order = the list's, after this one, wrapping round.
     const nextBtn = $('.nextw', el);
-    const needsMe = (x) => x.id !== id && !x.parked && (x.color === 'blue' || x.color === 'stopped');
+    const needsMe = (x) => x.id !== id && !x.parked && !x.quiet && (x.color === 'blue' || x.color === 'stopped');
     function nextWaiting() {
       const l = data.sessions || []; const i = l.findIndex((x) => x.id === id);
       return l.slice(i + 1).concat(l.slice(0, Math.max(0, i))).find(needsMe) || null;
