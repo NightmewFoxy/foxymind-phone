@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '33';
+  const APP_VERSION = '34';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -3189,11 +3189,11 @@
       <div class="scroll can-stale">
         <div class="fhead"><button class="btn primary" data-act="new">${I.plus}New Claude chat</button></div>
         <div class="fpick">${pickerHtml(newChat().model, newChat().effort)}</div>
-        ${CLAUDE_ONLY ? '' : `<div class="kinds" data-feat="newkinds"><div class="mlab">Or start</div><div class="krow">
+        <div class="kinds" data-feat="newkinds"><div class="mlab">Or start</div><div class="krow">
           <button type="button" class="kbtn" data-kind="codex">${I.k_codex}<span>Codex</span></button>
-          <button type="button" class="kbtn" data-kind="grok">${I.k_grok}<span>Grok</span></button>
-          <button type="button" class="kbtn" data-kind="shell">${I.k_term}<span>Terminal</span></button>
-        </div></div>`}
+          ${CLAUDE_ONLY ? '' : `<button type="button" class="kbtn" data-kind="grok">${I.k_grok}<span>Grok</span></button>
+          <button type="button" class="kbtn" data-kind="shell">${I.k_term}<span>Terminal</span></button>`}
+        </div></div>
         <p class="fpath">${f0 && f0.path ? esc(f0.path) : ''}</p>
         <div class="chats"></div>
       </div>
