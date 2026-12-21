@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '37';
+  const APP_VERSION = '38';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -324,6 +324,8 @@
   const MODELS = [['opus', 'Opus 5.6'], ['sonnet', 'Sonnet 5.6'], ['fable', 'Fable 5.2']];
   const EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'xHigh'], ['max', 'Max']];
   const MODEL_LABEL = { opus: 'Opus 5.6', sonnet: 'Sonnet 5.6', haiku: 'Haiku', fable: 'Fable 5.2' };
+  // (the computer names the versions its picker takes: always the newest, lib/modellatest.js; the ones above are for an older computer)
+  const takeModels = (m) => { if (m && typeof m === 'object') for (const x of MODELS) if (typeof m[x[0]] === 'string' && m[x[0]].length < 24) x[1] = MODEL_LABEL[x[0]] = m[x[0]]; };
   const EFFORT_LABEL = Object.fromEntries(EFFORTS);
   const NEW_CHAT = { model: 'opus', effort: 'medium' };
   // A locked phone (hello.lock, e.g. Opus 5.5 · Low only): its picker shows just that
@@ -542,6 +544,7 @@
   function setHello(h) {
     if (!h) return;
     data.hello = h;
+    takeModels(h.models);
     if (h.computer) { if (routeNow() === 'mac') store.macName = h.computer; else store.pcName = h.computer; }
     store.features = Array.isArray(h.features) ? h.features : [];
     save();
