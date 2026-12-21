@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '39';
+  const APP_VERSION = '40';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1291,9 +1291,10 @@
     const sub = s.ask && !s.quiet
       ? `<span class="askt">Asked you something</span><span class="fo">· ${esc(s.folder || '')}</span>`
       : `<span class="fo">${esc(s.folder || '')}</span>${machineTag(s)}`;
+    const upS = s.under && (data.sessions || []).find((x) => x.id === s.under); // (listed under another session, owner 22 Dec 2026)
     return `<a class="srow" href="#/s/${encodeURIComponent(s.id)}" data-id="${esc(s.id)}">
       <span class="dot c-${esc(c)}" style="@PH@"></span>
-      <span class="smain"><span class="stitle">${esc(s.title || 'Untitled')}</span><span class="ssub">${sub}</span></span>
+      <span class="smain"><span class="stitle">${esc(s.title || 'Untitled')}</span><span class="ssub">${sub}</span>${upS ? `<span class="ssub nestl">↳ ${esc(upS.title || 'Untitled')}</span>` : ''}</span>
       <span class="smeta ${esc(c)}">${esc(meta)}</span>${I.chev}</a>`;
   }
 
@@ -2951,6 +2952,7 @@
       }
       if (has('branch') && !lock() && s.claude) h += actRow('branch', I.branch, 'Branch', { sub: 'A copy of this chat that knows everything so far; this one carries on' });
       if (canQueue()) { const n = queueNow().items.length; h += actRow('queue', I.queue, 'Queued prompts', { sub: n ? `${n} waiting · sent one per finished turn` : `Up to ${Q_MAX}, sent one per finished turn`, right: I.chev }); }
+      if (has('nest') && !lock()) h += actRow('under', I.branch, 'Put under…', { sub: s.under ? `Now under ${esc(((data.sessions || []).find((x) => x.id === s.under) || {}).title || 'another session')}` : 'Show it below another session', right: I.chev });
       if (has('park')) h += `<label class="act"><span class="aico park">${I.check || '✓'}</span><span class="alab">Park (green)<small>→ skips it; it sits at the bottom of the list</small></span><input type="checkbox" class="switch" data-act="park"${s.parked ? ' checked' : ''}></label>`;
       if (awake) h += `<label class="act"><span class="aico">${I.moon}</span><span class="alab">Keep awake<small>Never put to sleep when idle</small></span><input type="checkbox" class="switch" data-act="awake"${s.keepAwake ? ' checked' : ''}></label>`;
       h += actRow('sclose', I.xbig, 'Close window', { danger: true, sub: 'Frees its memory; resume later from its folder' });
@@ -3000,12 +3002,26 @@
             });
             return;
           }
+          if (act === 'under') {
+            const rows = (data.sessions || []).filter((x) => x.id !== id).map((x) => `<button type="button" class="act" data-act="uto" data-uto="${esc(x.id)}"><span class="alab">${esc(x.title || 'Untitled')}<small>${esc(x.folder || '')}</small></span></button>`).join('');
+            sh.set('Put under…', `<button type="button" class="act" data-act="uto" data-uto=""><span class="alab">None<small>Take it out</small></span></button>${rows}`, 'Shown below that session', true);
+            return;
+          }
           if (act === 'account') {
             sh.set('Switch account', '<div class="sempty"><span class="spin"></span></div>', 'Claude accounts and what they have left', true);
             try {
               const u = await api('GET', '/usage'); data.usage = u;
               if (sh.body.isConnected) sh.set('Switch account', accountRows(u), 'Claude accounts and what they have left', true);
             } catch (err) { if (sh.body.isConnected) sh.set('Switch account', `<div class="sempty">${esc(err.message)}</div>`, '', true); }
+            return;
+          }
+          if (b.dataset.uto !== undefined) {
+            const to = b.dataset.uto || null;
+            await run(async () => {
+              await api('POST', `/sessions/${sid}/under`, { under: to });
+              { const x = (data.sessions || []).find((y) => y.id === id); if (x) { if (to) x.under = to; else delete x.under; } }
+              sh.close(); toast(to ? 'Listed under it' : 'Taken out'); if (sessionsLoop) sessionsLoop.kick();
+            });
             return;
           }
           if (b.dataset.acct) {
