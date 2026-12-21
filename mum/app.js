@@ -243,7 +243,7 @@
         else if (body !== undefined) headers['Content-Type'] = 'application/json';
         if (opts.auth !== false && store.token) headers.Authorization = `Bearer ${store.token}`;
         const ctl = new AbortController(); const t = setTimeout(() => { late = true; ctl.abort(); }, opts.timeout || 20000);
-        res = await fetch(`${base}/phone/api${path}`, { method, headers, mode: 'cors', cache: 'no-store', credentials: 'omit', body: opts.raw ? opts.raw : body !== undefined ? JSON.stringify(body) : undefined, signal: ctl.signal });
+        res = await fetch(`${base}/phone/api${path}`, { method, headers, mode: 'cors', credentials: 'omit', body: opts.raw ? opts.raw : body !== undefined ? JSON.stringify(body) : undefined, signal: ctl.signal });
         clearTimeout(t);
         if (opts.blob && res.ok) { setConn('online'); return await res.blob(); }
         const text = await res.text();

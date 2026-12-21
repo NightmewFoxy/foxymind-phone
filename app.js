@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '40';
+  const APP_VERSION = '41';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -744,7 +744,7 @@
         const ctl = window.AbortController ? new AbortController() : null;
         const timer = ctl ? setTimeout(() => { late = true; ctl.abort(); }, opts.timeout || 15000) : null;
         res = await fetch(`${base}/phone/api${path}`, {
-          method, headers, mode: 'cors', cache: 'no-store', credentials: 'omit',
+          method, headers, mode: 'cors', credentials: 'omit',
           body: opts.raw ? opts.raw : body !== undefined ? JSON.stringify(body) : undefined,
           signal: ctl ? ctl.signal : undefined,
           ...(opts.keepalive ? { keepalive: true } : {}), // (goes out even when the app leaves the screen at once)
@@ -1283,7 +1283,8 @@
     if (notesLoop) notesLoop.kick();
   }
 
-  function sessionRow(s) {
+  // a row = its core (everything but the age) + its meta (colour word + age), so a poll that only moves the age touches one text node
+  function sessionRowParts(s) {
     const c = shownColor(s) || 'off';
     const when = s.since || s.lastOutputAt;
     const word = COLOR_WORD[c] || '';
@@ -1292,10 +1293,20 @@
       ? `<span class="askt">Asked you something</span><span class="fo">· ${esc(s.folder || '')}</span>`
       : `<span class="fo">${esc(s.folder || '')}</span>${machineTag(s)}`;
     const upS = s.under && (data.sessions || []).find((x) => x.id === s.under); // (listed under another session, owner 22 Dec 2026)
-    return `<a class="srow" href="#/s/${encodeURIComponent(s.id)}" data-id="${esc(s.id)}">
+    return {
+      core: `<a class="srow" href="#/s/${encodeURIComponent(s.id)}" data-id="${esc(s.id)}">
       <span class="dot c-${esc(c)}" style="@PH@"></span>
       <span class="smain"><span class="stitle">${esc(s.title || 'Untitled')}</span><span class="ssub">${sub}</span>${upS ? `<span class="ssub nestl">↳ ${esc(upS.title || 'Untitled')}</span>` : ''}</span>
-      <span class="smeta ${esc(c)}">${esc(meta)}</span>${I.chev}</a>`;
+      <span class="smeta"></span>${I.chev}</a>`,
+      cls: `smeta ${esc(c)}`, text: meta,
+    };
+  }
+  const nodeFrom = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
+  // put `want` (nodes) under `parent` in exactly that order, moving only what is out of place and dropping the rest
+  function placeKids(parent, want) {
+    let cur = parent.firstChild;
+    for (const n of want) { if (n === cur) cur = cur.nextSibling; else parent.insertBefore(n, cur); }
+    while (cur) { const nx = cur.nextSibling; parent.removeChild(cur); cur = nx; }
   }
 
   // ---------- Find (owner 10 Dec 2026: the computer's ⌘F on the phone): words he or Claude wrote, newest first ----------
@@ -1354,6 +1365,9 @@
     const sq = $('.sq', el);
     let query = '';
     let lastHtml = '';
+    const rowMap = new Map(); // session id -> { core, node, meta node, cls, text }
+    const grpMap = new Map(); // group id -> { lhtml, label, list }
+    const clearMaps = () => { rowMap.clear(); grpMap.clear(); };
     let unwatch = () => {};
     const fres = $('.fres', el); let fHits = []; let fQ = '';
     const runFind = finder((q) => `/find?q=${encodeURIComponent(q)}`, (r, q) => {
@@ -1374,11 +1388,13 @@
         ? `${waiting ? `<span class="count blue"><i></i>${waiting} waiting</span>` : ''}${working ? `<span class="count orange"><i></i>${working} working</span>` : ''}`
         : `<span class="count none">${data.sessions ? 'Nothing needs you right now' : ''}</span>`;
       if (!data.sessions) {
+        clearMaps(); lastHtml = '';
         groupsEl.innerHTML = '<div class="glabel">&nbsp;</div><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>';
         return;
       }
       if (!data.sessions.length) {
         const html = `<div class="empty"><b>No sessions open</b>Start one from a folder.<a class="btn secondary" href="#/folders">Open Folders</a></div>`;
+        clearMaps();
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
         return;
       }
@@ -1386,30 +1402,52 @@
       const ql = query.trim().toLowerCase();
       const match = (s) => !ql || `${s.title || ''} ${s.folder || ''}`.toLowerCase().includes(ql);
       const list0 = data.sessions.filter(match);
-      if (!list0.length && has('find') && ql.length >= 2) { if (lastHtml !== '') { groupsEl.innerHTML = ''; lastHtml = ''; } return; }
+      if (!list0.length && has('find') && ql.length >= 2) { clearMaps(); if (lastHtml !== '' || groupsEl.firstChild) { groupsEl.innerHTML = ''; lastHtml = ''; } return; }
       if (!list0.length) {
         const html = `<div class="empty"><b>No matches</b>No session title or folder has “${esc(query.trim())}”.</div>`;
+        clearMaps();
         if (html !== lastHtml) { groupsEl.innerHTML = html; lastHtml = html; }
         return;
       }
       for (const s of list0) by[s.quiet ? 'mum' : s.parked ? 'parked' : groupOf(s.color)].push(s);
-      let html = '';
+      const top = []; const seenG = new Set(); const seenR = new Set();
       for (const g of GROUPS) {
         const list = by[g.id];
         if (!list.length) continue;
+        let lhtml;
+        let isOpen = true;
         if (g.fold) {
-          const isOpen = lsGet(`${g.id}Open`) === '1' || !!ql;
-          html += `<button class="glabel ${g.id}${isOpen ? ' open' : ''}" data-act="fold" data-g="${g.id}" aria-expanded="${isOpen}">${I.chev.replace('class="chev"', 'class="chev" style="color:inherit"')}${g.label} <span class="n">· ${list.length}</span></button>`;
-          if (!isOpen) continue;
+          isOpen = lsGet(`${g.id}Open`) === '1' || !!ql;
+          lhtml = `<button class="glabel ${g.id}${isOpen ? ' open' : ''}" data-act="fold" data-g="${g.id}" aria-expanded="${isOpen}">${I.chev.replace('class="chev"', 'class="chev" style="color:inherit"')}${g.label} <span class="n">· ${list.length}</span></button>`;
         } else {
-          html += `<div class="glabel ${g.id}">${g.label} <span class="n">· ${list.length}</span></div>`;
+          lhtml = `<div class="glabel ${g.id}">${g.label} <span class="n">· ${list.length}</span></div>`;
         }
-        html += `<div class="list ${g.id}">${list.map(sessionRow).join('')}</div>`;
+        let G = grpMap.get(g.id);
+        if (!G) { G = { lhtml: null, label: null, list: nodeFrom(`<div class="list ${g.id}"></div>`) }; grpMap.set(g.id, G); }
+        seenG.add(g.id);
+        if (G.lhtml !== lhtml) { G.lhtml = lhtml; G.label = nodeFrom(lhtml); }
+        top.push(G.label);
+        if (!isOpen) continue;
+        const kids = [];
+        for (const s of list) {
+          const P = sessionRowParts(s);
+          let R = rowMap.get(s.id);
+          if (!R || R.core !== P.core) {
+            const node = nodeFrom(P.core.split('@PH@').join(phase()));
+            R = { core: P.core, node, meta: node.querySelector('.smeta'), cls: '', text: '' };
+            rowMap.set(s.id, R);
+          }
+          if (R.cls !== P.cls) { R.cls = P.cls; R.meta.className = P.cls; }
+          if (R.text !== P.text) { R.text = P.text; R.meta.textContent = P.text; }
+          seenR.add(s.id); kids.push(R.node);
+        }
+        placeKids(G.list, kids);
+        top.push(G.list);
       }
-      if (html !== lastHtml) {
-        lastHtml = html;
-        groupsEl.innerHTML = html.split('@PH@').join(phase());
-      }
+      for (const k of [...rowMap.keys()]) if (!seenR.has(k)) rowMap.delete(k);
+      for (const k of [...grpMap.keys()]) if (!seenG.has(k)) grpMap.delete(k);
+      lastHtml = '';
+      placeKids(groupsEl, top);
     }
     sq.addEventListener('input', () => { query = sq.value; $('.sclear', el).hidden = !query; render(); if (has('find')) runFind(query); });
     sq.addEventListener('keydown', (e) => { if (e.key === 'Enter') sq.blur(); });
@@ -1445,12 +1483,12 @@
       if (dy > 90 && sessionsLoop) { sessionsLoop.kick(); toast('Refreshing…'); }
     }, { passive: true });
 
-    const tick = setInterval(render, 15000); // ages ("waiting 4m") move on between polls
+    const tick = setInterval(() => { if (!document.hidden) render(); }, 15000); // ages ("waiting 4m") move on between polls
     return {
       el,
       onFind() { sq.focus(); sq.select(); },
       mounted() { unwatch = watchBars(el); paintSq(); subs.add(render); render(); if (sessionsLoop) sessionsLoop.kick(); if (machinesLoop) machinesLoop.kick(); if (cvLoop) cvLoop.kick(); },
-      onHello() { lastHtml = ''; paintSq(); render(); if (query && has('find')) runFind(query); },
+      onHello() { lastHtml = ''; clearMaps(); paintSq(); render(); if (query && has('find')) runFind(query); },
       destroy() { subs.delete(render); clearInterval(tick); unwatch(); },
     };
   }
