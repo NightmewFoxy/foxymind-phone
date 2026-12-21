@@ -542,6 +542,13 @@ button.lrow { width: 100%; text-align: left; }
 .glabel .ufable.on { color: #ffd08a; border-color: rgba(245,192,46,.55); background: rgba(245,192,46,.08); }
 .glabel .ufable:disabled { opacity: .5; }
 .unote { margin: 0 16px 8px; font-size: 13px; color: var(--text-3); }
+.uoffers { margin: 12px 16px 10px; padding: 2px 12px; border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--green) 10%, var(--bg-1)); }
+.uoffer { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 10px; padding: 9px 0; font-size: 14px; color: var(--text-2); }
+.uoffer + .uoffer { border-top: 1px solid var(--line-2); }
+.uoffer b { font-size: 16px; font-weight: 650; color: var(--green); }
+.uoffer i { font-style: normal; color: var(--text-3); }
+.uoffer.soon i { color: var(--orange, #ff8a3d); font-weight: 600; }
+.uoffer span { flex: 1 0 100%; }
 .uadv { display: block; width: calc(100% - 32px); margin: 0 16px 10px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-1); text-align: left; color: var(--text); }
 .uadv-h { display: flex; align-items: center; gap: 10px; font-size: 15px; }
 .uadv-h b { flex: 1; min-width: 0; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

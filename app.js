@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '36';
+  const APP_VERSION = '37';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -3421,6 +3421,16 @@
         ${v.line ? `<span class="uadv-l">${esc(v.line)}</span>` : ''}
         ${advOpen ? `<span class="uadv-bars">${bars}<b class="uadv-line"></b></span><span class="uadv-f">${facts}</span>` : ''}</button>`;
     }
+    // Limited-time offers and when they end (lib/offers.js, the window's offersHtml)
+    function offersHtml(u) {
+      const now = Date.now(); const list = (u.offers || []).filter((o) => o.endsAt > now); if (!list.length) return '';
+      return `<div class="uoffers">${list.map((o) => {
+        const d = new Date(o.endsAt); const ms = o.endsAt - now; const h = d.getHours();
+        const when = `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${dayOf(o.endsAt)}, ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+        const left = ms >= 48 * 3600e3 ? `${Math.floor(ms / 86400e3)} days left` : ms >= 3600e3 ? `${Math.floor(ms / 3600e3)} h left` : `${Math.max(1, Math.floor(ms / 60e3))} min left`;
+        return `<div class="uoffer${ms < 48 * 3600e3 ? ' soon' : ''}"><b>${esc(o.label)}</b><i>${left}</i><span>${o.kind === 'reset' ? 'use by' : 'ends'} ${esc(when)}${(o.not || []).length ? ` · not on ${esc(o.not.join(', '))}` : ''}</span></div>`;
+      }).join('')}</div>`;
+    }
     function fableBtn(u) {
       if (!has('fableonly') || !canSwitch()) return '';
       return `<button type="button" class="ufable${u.fableOnly ? ' on' : ''}" data-act="ufable"${busy === 'fable' ? ' disabled' : ''}>${u.fableOnly ? 'Fable only ✓' : 'Fable only'}</button>`;
@@ -3469,7 +3479,7 @@
         who: whoHtml(),
         other: others.map((p) => `<div class="glabel">${esc(p.name || p.provider)} <span class="n">· ${p.accounts.length}</span></div>${list(p)}`).join(''),
       };
-      body.innerHTML = ramHtml() + (has('usage2') ? usageOrder() : ['claude', 'other']).map((k) => secs[k] || '').join('');
+      body.innerHTML = offersHtml(u) + ramHtml() + (has('usage2') ? usageOrder() : ['claude', 'other']).map((k) => secs[k] || '').join('');
     }
     async function load() {
       try { data.usage = await api('GET', '/usage'); err = null; } catch (e) { err = e.message; }
