@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '38';
+  const APP_VERSION = '39';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -2023,9 +2023,22 @@
       if (z > a) nextBtn.style.top = prevBtn.style.top = `${Math.round((a + z) / 2 - r0.top)}px`;
     }
     if (window.ResizeObserver) { const ro = new ResizeObserver(placeNext); ro.observe(el); ro.observe(top); ro.observe($('.composer', el)); }
+    // (owner 22 Dec 2026: no blue session left = two short falling notes, as on the Mac: "no more", not "it hung")
+    function noBlueSound() {
+      try {
+        const c = new (window.AudioContext || window.webkitAudioContext)(); if (c.state === 'suspended') c.resume().catch(() => {}); // (made in the tap itself: iOS wants that)
+        const t0 = c.currentTime + 0.03;
+        [[660, 0], [440, 0.13]].forEach(([hz, at]) => {
+          const o = c.createOscillator(); const g = c.createGain(); o.frequency.value = hz;
+          g.gain.setValueAtTime(0, t0 + at); g.gain.linearRampToValueAtTime(0.22, t0 + at + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t0 + at + 0.2);
+          o.connect(g); g.connect(c.destination); o.start(t0 + at); o.stop(t0 + at + 0.22);
+        });
+        setTimeout(() => { c.close().catch(() => {}); }, 900);
+      } catch (e) {}
+    }
     nextBtn.addEventListener('click', () => {
       const nx = nextWaiting();
-      if (!nx) { back('#/'); return; }
+      if (!nx) { noBlueSound(); back('#/'); return; }
       navDir = 'push'; location.replace(`#/s/${encodeURIComponent(nx.id)}`);
     });
     function onSessions() {
