@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '34';
+  const APP_VERSION = '35';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1659,7 +1659,7 @@
     const meta0 = (data.sessions || []).find((s) => s.id === id) || null;
     let meta = meta0;
     let tab = null; // 'chat' | 'screen'
-    let chat = { size: null, messages: [], claude: meta ? !!meta.claude : true, limit: 60, loaded: false };
+    let chat = { size: null, messages: [], claude: meta ? !!(meta.claude || meta.chat) : true, limit: 60, loaded: false };
     let screen = { text: '', loaded: false, alive: true };
     let chatLoop = null; let screenLoop = null;
     let unwatch = () => {};
@@ -1949,7 +1949,7 @@
       } else pill.hidden = true;
 
       // tabs: Chat only when there's a transcript
-      const hasChat = s ? !!s.claude : chat.claude;
+      const hasChat = s ? !!(s.claude || s.chat) : chat.claude; // (chat: a Codex session, read from Codex's own file)
       seg.hidden = !hasChat;
       if (!hasChat && tab !== 'screen') setTab('screen');
       $('[data-tab="screen"]', seg).textContent = 'Terminal';
@@ -2094,11 +2094,11 @@
       if (r.unchanged) { if (box !== (chat.box || '')) { chat.box = box; renderChat(); } paintSugg(); return; }
       chat.box = box;
       chat.size = r.size != null ? r.size : null;
-      chat.claude = r.claude !== false;
+      chat.claude = r.claude !== false || !!r.codex;
       chat.messages = Array.isArray(r.messages) ? r.messages : [];
       chat.ask = r.ask || null;
       chat.loaded = true;
-      if (!chat.claude && !(meta && meta.claude)) { seg.hidden = true; setTab('screen'); return; }
+      if (!chat.claude && !(meta && (meta.claude || meta.chat))) { seg.hidden = true; setTab('screen'); return; }
       renderChat(); paintSugg();
       if (findGo && findGo.id === id) { const g = findGo; findGo = null; jumpTo(g); }
     }
@@ -3084,7 +3084,7 @@
         box.value = lsGet(draftKey) || '';
         grow();
         subs.add(onSessions);
-        setTab(meta && !meta.claude ? 'screen' : 'chat');
+        setTab(meta && !(meta.claude || meta.chat) ? 'screen' : 'chat');
         paintWrap();
         paintHeader();
         if (sessionsLoop) sessionsLoop.kick();
