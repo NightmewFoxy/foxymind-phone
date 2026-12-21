@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '35';
+  const APP_VERSION = '36';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -321,9 +321,9 @@
   const COLOR_WORD = { parked: 'parked', blue: 'waiting', stopped: 'stopped', orange: 'working', half: 'still running', idle: 'idle', asleep: 'asleep', off: 'ended' };
   const STATE_LABEL = { parked: 'Parked', blue: 'Waiting for you', stopped: 'Stopped', orange: 'Working', half: 'Done · still running', idle: 'Idle', asleep: 'Asleep', off: 'Ended' };
   // The model and effort picker (a session's chip, and what a new chat starts on: Opus 5.5 at medium unless picked)
-  const MODELS = [['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['fable', 'Fable 5.2']];
+  const MODELS = [['opus', 'Opus 5.6'], ['sonnet', 'Sonnet 5.6'], ['fable', 'Fable 5.2']];
   const EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'xHigh'], ['max', 'Max']];
-  const MODEL_LABEL = { opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku', fable: 'Fable 5.2' };
+  const MODEL_LABEL = { opus: 'Opus 5.6', sonnet: 'Sonnet 5.6', haiku: 'Haiku', fable: 'Fable 5.2' };
   const EFFORT_LABEL = Object.fromEntries(EFFORTS);
   const NEW_CHAT = { model: 'opus', effort: 'medium' };
   // A locked phone (hello.lock, e.g. Opus 5.5 · Low only): its picker shows just that
@@ -394,7 +394,7 @@
     'Projects': '项目', 'Desktop': '桌面', 'Where': '位置', 'Folder name': '文件夹名字', 'Project name': '名字', 'New folder': '新文件夹', 'Make folder': '建文件夹',
     'Tool': '工具', 'Done, but a background job still runs.': '好了，还有一点在后台做。',
     'Mac is offline or asleep': '电脑没有连上', 'Mac and Windows are offline or asleep': '电脑没有连上', 'Showing the last update.': '显示的是最后的内容。',
-    "Your computers haven't answered yet": '电脑还没有回应', 'Opus 5.5 · Low': 'Opus 5.5',
+    "Your computers haven't answered yet": '电脑还没有回应', 'Opus 5.6 · Low': 'Opus 5.6',
     'FoxyMind': '小帮手', '👩 Mum': '👩 妈妈', 'Mac': '电脑', 'Windows': '电脑','Asked you something': '在问你', 'Asleep / ended': '休息中 / 已结束', 'Needs you': '等你', 'New Claude chat': '新对话',
     "Windows didn't answer, so its chats aren't listed.": '电脑没有回应，以前的对话没有列出来。', 'Turn on notifications': '打开通知', 'Off or asleep': '没开或休息中',
     'Do you want to proceed?': '要继续吗？', 'Yes': '是', 'No': '不要', 'No, and tell Claude what to do differently': '不要，告诉 Claude 要怎么做',
