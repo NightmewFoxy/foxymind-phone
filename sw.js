@@ -1,13 +1,14 @@
 // FoxyMind Phone service worker: keeps the app shell for offline starts, shows push notifications,
 // and opens the right session when one is tapped. The Mac's API (another origin) is never touched.
-const VERSION = 'fm-phone-v45';
+const VERSION = 'fm-phone-v46';
 const SHELL = [
   './',
   './index.html',
-  './app.css?v=44',
-  './answerlist.js?v=44',
-  './app.js?v=44',
-  './md.js?v=44',
+  './app.css?v=45',
+  './answerlist.js?v=45',
+  './app.js?v=45',
+  './md.js?v=45',
+  './puzzle-predict.js?v=45',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',

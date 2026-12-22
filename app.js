@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '44';
+  const APP_VERSION = '45';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -3931,6 +3931,12 @@
   // the tab live (a picture of the part shown, a few times a second); one finger is the mouse there (tap, or drag a
   // slider: every point goes with its own timing, so the page sees his real movement), two fingers move and zoom the
   // picture. Typing goes into whatever he tapped. Nothing is ever clicked for him (lib/captchaview.js).
+  // 22 Dec 2026 (owner: "the robot check when using FoxyMind iOS should be below 50ms"): the Mac window's two ways, ported
+  // (public/puzzle.js). (1) A live line (WebSocket /phone/api/captcha-live, feature 'captchalive'): pictures pushed, every
+  // move of his finger sent at once. (2) The picture ahead (puzzle-predict.js, a copy of the Mac's): what he holds is drawn
+  // where his finger has taken it, each real picture corrects it, not sure = the plain real picture. It only draws: nothing
+  // is ever sent that his finger did not do. An older computer, a dropped line or no video decoder = the old way (a picture
+  // asked for at a time, moves in 50 ms pieces), which stays as it was.
   // ======================================================================================
   function CaptchaView(machine, cid) {
     const base = `/captchas/${encodeURIComponent(machine)}/${encodeURIComponent(cid)}`;
@@ -3944,7 +3950,7 @@
         </div>
         <div class="offline-slot">${offlineBanner()}</div>
       </header>
-      <div class="cvstage" aria-label="The check, live"><img class="cvimg" alt="" draggable="false"><div class="cvdot" hidden></div><div class="cvmsg" hidden></div><div class="cvdone" hidden></div></div>
+      <div class="cvstage" aria-label="The check, live"><img class="cvimg" alt="" draggable="false"><canvas class="cvcv" hidden></canvas><div class="cvdot" hidden></div><div class="cvmsg" hidden></div><div class="cvdone" hidden></div></div>
       <footer class="botbar cvbot">
         <div class="cvhint">One finger is the mouse: tap, or drag the slider. Two fingers move and zoom the picture.</div>
         <div class="cvtype" hidden><input class="cvin" type="text" placeholder="Text to type into the page" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" aria-label="Text to type"><button class="btn-sm" data-act="tsend">Type</button><button class="btn-sm" data-act="kenter" aria-label="Enter key">⏎</button><button class="btn-sm" data-act="kback" aria-label="Delete key">⌫</button></div>
@@ -3958,6 +3964,10 @@
     const stage = $('.cvstage', el); const img = $('.cvimg', el); const dot = $('.cvdot', el);
     const msg = $('.cvmsg', el); const doneEl = $('.cvdone', el); const liveEl = $('.cvlive', el); const t2 = $('.t2', el);
     const typeRow = $('.cvtype', el); const tin = $('.cvin', el);
+    const canvas = $('.cvcv', el); const ctx = canvas.getContext('2d', { alpha: false });
+    const PR = window.foxyPuzzlePredict;
+    let live = null; let liveTries = 0; let liveTimer = null; let liveOff = false; // (liveOff: this phone can't use the line)
+    let pred = null; let predEnd = null; let castOff = null; let upAt = 0; let askedAt = 0; let drawRaf = 0; let drawFresh = false; let drawnAhead = 0;
     let alive = true; let status = 'open';
     let vp = null; let box = null; let want = null; let shown = null;
     let reqSeq = 0; let paintedSeq = 0; const paints = [];
@@ -3986,16 +3996,20 @@
       const S = stageBox(); const r = shown.region;
       const k = Math.min(S.w / r.w, S.h / r.h); const dw = r.w * k; const dh = r.h * k;
       shown.k = k; shown.ox = (S.w - dw) / 2; shown.oy = (S.h - dh) / 2;
-      Object.assign(img.style, { width: `${dw}px`, height: `${dh}px`, left: `${shown.ox}px`, top: `${shown.oy}px` });
+      for (const n of [img, canvas]) Object.assign(n.style, { width: `${dw}px`, height: `${dh}px`, left: `${shown.ox}px`, top: `${shown.oy}px` });
     }
+    const unpinch = () => { img.style.transform = ''; canvas.style.transform = ''; };
     function paint(f) {
       return new Promise((ok) => {
         const im = new Image();
         im.onload = im.onerror = () => {
           if (!alive) return ok();
           img.src = im.src; shown = { region: f.region }; place();
-          if (!pinch) img.style.transform = '';
+          if (!pinch) unpinch();
           img.classList.add('on');
+          // (a Chrome tab's pushed pictures are for the drag: a moment after it the sharp asked-for one shows again)
+          if (live && live.kind === 'jpeg' && !finger && Date.now() - upAt > 700) canvas.hidden = true;
+          if (!canvas.hidden) requestDraw();
           ok();
         };
         im.src = `data:image/jpeg;base64,${f.img}`;
@@ -4008,10 +4022,296 @@
       if (!vp) return { x, y };
       return { x: Math.max(0, Math.min(vp.w - 1, x)), y: Math.max(0, Math.min(vp.h - 1, y)) };
     }
+    const paintNote = () => { const now = Date.now(); paints.push(now); while (paints.length && now - paints[0] > 3000) paints.shift(); setLive(`Live · ${Math.max(1, Math.round(paints.length / 3))}/s`, 'on'); };
+
+    // ----- the pushed picture: the part he looks at, onto the canvas (at most once a screen refresh, the newest only) -----
+    function picGeo(L) {
+      if (!L || !L.pic || !shown || !shown.k || !vp) return null;
+      const fw = L.pic.displayWidth || L.pic.width; const fh = L.pic.displayHeight || L.pic.height;
+      return fw && fh ? { sh: shown.region, kx: fw / vp.w, ky: fh / vp.h } : null; // (a pushed picture is the whole page or screen)
+    }
+    function requestDraw(fresh) {
+      drawFresh = drawFresh || !!fresh;
+      if (!drawRaf) drawRaf = requestAnimationFrame(() => { drawRaf = 0; const f2 = drawFresh; drawFresh = false; draw(f2); });
+    }
+    function draw(fresh) {
+      const L = live; const g = picGeo(L); if (!g) return;
+      const { sh, kx, ky } = g;
+      // (no sharper than 2 per point and 1.6 million dots: an iPhone at 3 per point would redraw 3 million for nothing seen)
+      const dpr = Math.min(2, window.devicePixelRatio || 1); let W = sh.w * shown.k * dpr; let H = sh.h * shown.k * dpr;
+      const over = Math.sqrt((W * H) / 1.6e6); if (over > 1) { W /= over; H /= over; }
+      W = Math.max(2, Math.round(W)); H = Math.max(2, Math.round(H));
+      let whole = !!fresh || !(pred && pred.D) || canvas.hidden;
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; whole = true; }
+      try {
+        // (a finger move between two pictures: only the box drawn over last time is put back)
+        const dz = !whole && pred.W === W && pred.H === H ? pred.dirty : null;
+        if (dz) { const x = Math.max(0, dz.x), y = Math.max(0, dz.y), w = Math.min(W, dz.x + dz.w) - x, h = Math.min(H, dz.y + dz.h) - y; if (w > 0 && h > 0) ctx.drawImage(L.pic, sh.x * kx + (x * sh.w * kx) / W, sh.y * ky + (y * sh.h * ky) / H, (w * sh.w * kx) / W, (h * sh.h * ky) / H, x, y, w, h); }
+        else if (whole) ctx.drawImage(L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
+        if (pred) pred.dirty = null;
+      } catch { return; }
+      if (pred && pred.D) { if (pred.W !== W || pred.H !== H) dropPred(); else { try { drawAhead(L, sh, kx, ky, W, H); } catch { dropPred(); } } }
+      if (canvas.hidden) canvas.hidden = false;
+      if (window.__pzDrawn) { try { window.__pzDrawn(canvas, sh, !!fresh); } catch {} } // (the lag test reads what was just drawn: dev/kit/puzzle)
+    }
+
+    // ----- the picture ahead (puzzle-predict.js), as the Mac window's: see public/puzzle.js -----
+    const acv = document.createElement('canvas'); const actx = acv.getContext('2d', { willReadFrequently: true });
+    const aheadOn = () => { try { return !!PR && window.FOXY_PUZZLE_AHEAD !== false && localStorage.getItem('foxyPzAhead') !== '0'; } catch { return !!PR; } };
+    // How late the real picture runs = the way there and back (timed on the line itself, L.rtt: home Wi-Fi 10 ms, mobile data
+    // 100+) + the check's own drawing (BASE, learnt per kind). Without the first part a drag on mobile data began ~130 ms
+    // behind, and a few slow pictures then taught it a far too long delay (drawn ahead of his finger).
+    // (real drags on the ROG 6, ~/.foxymind puzzle log: 110-240 ms; a Chrome tab: 60-90)
+    const BASE = { h264: 110, jpeg: 60 }; const BASE_MAX = { h264: 260, jpeg: 100 };
+    const rttOf = () => { const r = live && live.rtts; if (!r || !r.length) return null; return [...r].sort((a, b) => a - b)[r.length >> 1]; };
+    const lagOf = (kind) => { let b = BASE[kind] || 60; try { const v = JSON.parse(localStorage.getItem('foxyPzBase') || '{}')[kind]; if (v > 0 && v <= BASE_MAX[kind]) b = v; } catch {} return b + (rttOf() || 0); };
+    const SEEN = 60; // (a picture that says which move it shows counts as taken this long after that move)
+    const keepLag = (D, kind) => { if (pred && pred.told) { D.L = Math.max(SEEN - 20, Math.min(SEEN + 40, D.L)); return; } const r = rttOf(); if (r != null) D.L = Math.max(r + 10, Math.min(r + (BASE_MAX[kind] || 100), D.L)); };
+    const timeLine = (L) => { if (L.ws.readyState === 1) try { L.ws.send(JSON.stringify({ t: 'p', n: performance.now() })); } catch {} };
+    const grayOf = (L, sh, kx, ky, aw, ah) => {
+      if (acv.width !== aw || acv.height !== ah) { acv.width = aw; acv.height = ah; }
+      actx.drawImage(L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, aw, ah);
+      return PR.toGray(actx.getImageData(0, 0, aw, ah).data, new Uint8Array(aw * ah));
+    };
+    // (an iPhone holds on to a canvas's memory until its size is cut to nothing)
+    function dropPred() {
+      const p = pred; pred = null; if (!p || !p.D) return;
+      clearTimeout(p.look); for (const c of [p.ref, p.mask, p.layer]) { c.width = 0; c.height = 0; }
+    }
+    function aheadStart(L, p, t) {
+      const g = picGeo(L); if (!g || !canvas.width || canvas.hidden) return false;
+      const { sh, kx, ky } = g;
+      let aw = Math.max(64, Math.min(320, Math.round(canvas.width / 2))); let ah = Math.round((aw * sh.h) / sh.w); if (ah > 420) { aw = Math.round((aw * 420) / ah); ah = 420; }
+      const ka = aw / sh.w; const W = canvas.width, H = canvas.height;
+      const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+      const ref = mk(W, H); ref.getContext('2d', { alpha: false }).drawImage(L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
+      pred = { D: PR.start(grayOf(L, sh, kx, ky, aw, ah), aw, ah, (p.x - sh.x) * ka, (p.y - sh.y) * ka, t, { L: lagOf(L.kind) }), aw, ah, ka, W, H, sh: { ...sh }, ref, mask: mk(aw, ah), layer: mk(W, H), maskVer: -1, kind: L.kind, t0: t, late: 0, lateN: 0, cost: 0, looks: 0, look: null, lookedAt: 0, ft: t, yuv: L.kind === 'h264' ? null : false };
+      drawnAhead = 0;
+      return true;
+    }
+    // where his finger is now: told to the picture ahead, and drawn at the next screen refresh
+    function aheadFinger(p) {
+      if (!pred) return;
+      if (pred.wait) { pred.wait.F.push([performance.now(), p.x, p.y]); return; }
+      PR.finger(pred.D, performance.now(), (p.x - pred.sh.x) * pred.ka, (p.y - pred.sh.y) * pred.ka); requestDraw();
+    }
+    // The computer's word for which move a picture shows can be one move out (the tab drew it just as the next one came).
+    // Where the thing is seen in it settles that: the time nearest to n when his finger was there. 0 = nowhere near (e.g. the
+    // slider is at its end and his finger went on): then n stands. The starting picture may be one move out as well, which puts
+    // every place off by the same bit (off): the middle of the last ones until his finger rests a moment, then exactly.
+    function shownMove(D, n) {
+      const p = pred; if (p.seeds !== D.seeds) { p.seeds = D.seeds; p.offs = []; p.off = null; }
+      const at = PR.fingerAt(D.F, n); const o = [D.d[0] - D.g * (at[1] - D.p0[0]), D.d[1] - D.g * (at[2] - D.p0[1])];
+      let far = 0; for (let i = D.F.length - 1; i >= 0 && D.F[i][0] > n - 400; i--) if (D.F[i][0] < n + 400) far = Math.max(far, Math.hypot(D.F[i][1] - at[1], D.F[i][2] - at[2]));
+      if (!p.off && far < 1 && Math.hypot(o[0], o[1]) < 40) p.off = o;
+      p.offs.push(o); if (p.offs.length > 15) p.offs.shift();
+      const mid = (k) => p.offs.map((v) => v[k]).sort((a, b) => a - b)[p.offs.length >> 1];
+      const off = p.off || [mid(0), mid(1)];
+      let best = 0; let bd = Infinity;
+      for (let i = D.F.length - 1; i >= 0; i--) {
+        const q = D.F[i]; if (q[0] > n + 400) continue; if (q[0] < n - 400) break;
+        const e = Math.hypot(D.g * (q[1] - D.p0[0]) + off[0] - D.d[0], D.g * (q[2] - D.p0[1]) + off[1] - D.d[1]); if (e > 3) continue;
+        const s = e * 20 + Math.abs(q[0] - n); if (s < bd) { bd = s; best = q[0]; }
+      }
+      return best;
+    }
+    // a real picture came for the drag
+    function aheadFrame(L) {
+      if (!pred) return;
+      if (pred.wait) {
+        // (he may be well into the drag when the first picture comes: it starts from where his finger was IN that picture)
+        const w = pred.wait; const n0 = (L.picT || {}).n; let s = [w.t, w.p.x, w.p.y]; if (n0) for (const q of w.F) if (q[0] <= n0) s = q;
+        if (!aheadStart(L, { x: s[1], y: s[2] }, s[0])) return; for (const q of w.F) PR.finger(pred.D, q[0], (q[1] - pred.sh.x) * pred.ka, (q[2] - pred.sh.y) * pred.ka);
+        return;
+      }
+      const g = picGeo(L); const D = pred.D;
+      if (!g || g.sh.x !== pred.sh.x || g.sh.y !== pred.sh.y || g.sh.w !== pred.sh.w || g.sh.h !== pred.sh.h) { dropPred(); return; }
+      const T = L.picT || {}; const now = performance.now();
+      if (T.n) { // (told which move it shows: no delay to guess. SEEN only keeps the sums of puzzle-predict.js the right way up)
+        if (!pred.told) { pred.told = true; D.L = SEEN; }
+        if (T.n !== pred.n) { pred.n = T.n; pred.late += now - T.n; pred.lateN++; }
+        pred.ft = T.n + SEEN;
+      } else { if (pred.told) return; pred.ft = PR.stamp(D, T.arr || now, T.ts); pred.late += now - pred.ft; pred.lateN++; }
+      // (a Chrome tab sends few pictures, each looked at before it is drawn; the phone's 60 a second only now and then)
+      if (pred.told) { clearTimeout(pred.look); pred.look = 1; aheadLook(); }
+      else if (!pred.look && now - pred.lookedAt >= 70) pred.look = setTimeout(aheadLook, 0);
+    }
+    // a phone picture's brightness plane, straight out of the video frame and thinned; null = use the canvas way (Safari
+    // may hand out another picture format)
+    let ybuf = null;
+    async function grayOfFrame(fr, sh, kx, ky, aw, ah) {
+      if (!fr || typeof fr.copyTo !== 'function' || !/^(I420|NV12|I420A)$/.test(fr.format || '')) return null;
+      let c = null;
+      try {
+        c = fr.clone();
+        const n = c.allocationSize(); if (!ybuf || ybuf.length < n) ybuf = new Uint8Array(n);
+        const lay = await c.copyTo(ybuf); const st = lay[0].stride, o = lay[0].offset;
+        const vr = c.visibleRect || { width: c.codedWidth, height: c.codedHeight }; const g = new Uint8Array(aw * ah); // (the copy is the visible part)
+        const x0 = sh.x * kx, y0 = sh.y * ky, sx = (sh.w * kx) / aw, sy = (sh.h * ky) / ah;
+        for (let y = 0; y < ah; y++) { const r = o + Math.min(vr.height - 1, Math.floor(y0 + (y + 0.5) * sy)) * st; for (let x = 0; x < aw; x++) g[y * aw + x] = ybuf[r + Math.min(vr.width - 1, Math.floor(x0 + (x + 0.5) * sx))]; }
+        return g;
+      } catch { return null; } finally { if (c) c.close(); }
+    }
+    async function aheadLook() {
+      const p = pred; if (!p || !p.D) return;
+      const L = live; const g = picGeo(L); if (!g) { p.look = null; return; }
+      const D = p.D; const c0 = performance.now(); const ft = p.ft; const pic = L.pic;
+      try {
+        let gray = p.yuv === false ? null : await grayOfFrame(pic, g.sh, g.kx, g.ky, p.aw, p.ah);
+        if (pred !== p) return;
+        if (p.yuv == null) { p.yuv = !!gray; if (gray) { PR.reseed(D, gray, ft); D.seeds = 0; p.maskVer = -1; } } // (a drag stays with the way it began with)
+        if (!gray) { if (L.pic !== pic && p.yuv) { p.look = null; return; } gray = grayOf(L, g.sh, g.kx, g.ky, p.aw, p.ah); }
+        PR.frame(D, gray, ft); keepLag(D, p.kind);
+        if (p.told && D.ok) { const n = shownMove(D, ft - SEEN); if (n) { D.ft = n + SEEN; if (p.ft === ft) p.ft = D.ft; } }
+        if (D.lostRun >= 4 && D.seeds < 5 && !D.flat && L.pic === pic) { PR.reseed(D, gray, ft); p.ref.getContext('2d', { alpha: false }).drawImage(L.pic, g.sh.x * g.kx, g.sh.y * g.ky, g.sh.w * g.kx, g.sh.h * g.ky, 0, 0, p.W, p.H); p.maskVer = -1; }
+      } catch { if (pred === p) dropPred(); return; }
+      // What is UNDER the thing at its starting place shows once it has moved clear: kept, so near the start it is not drawn twice
+      const B = p.box; if (B && D.ok && L.pic === pic) {
+        const k = p.W / p.aw; const x = Math.max(0, B.x - 3), y = Math.max(0, B.y - 3), w = Math.min(p.W - x, B.w + 6), h = Math.min(p.H - y, B.h + 6);
+        if (Math.abs(D.d[0]) * k > B.w + 6 || Math.abs(D.d[1]) * k > B.h + 6) { p.ref.getContext('2d', { alpha: false }).drawImage(L.pic, g.sh.x * g.kx + (x * g.sh.w * g.kx) / p.W, g.sh.y * g.ky + (y * g.sh.h * g.ky) / p.H, (w * g.sh.w * g.kx) / p.W, (h * g.sh.h * g.ky) / p.H, x, y, w, h); p.under = { x, y, r: x + w, b: y + h, seeds: D.seeds }; }
+      }
+      p.look = null; p.lookedAt = performance.now(); p.cost += p.lookedAt - c0; p.looks++;
+    }
+    // only the small box around the thing is redrawn for a finger move
+    function drawAhead(L, sh, kx, ky, W, H) {
+      const D = pred.D; const a = PR.ahead(D, pred.ft); const k = W / pred.aw;
+      if (Math.hypot(a[0], a[1]) * k < 0.75) return;
+      if (pred.maskVer !== D.ver) { // (the pixels seen to move with his finger, one pixel wider all round, and the box they fill)
+        const { aw, ah, S0 } = D; let x0 = aw, y0 = ah, x1 = -1, y1 = -1;
+        for (let i = 0; i < S0.length; i++) if (S0[i]) { const x = i % aw, y = (i - x) / aw; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        pred.maskVer = D.ver; pred.box = null; if (x1 < 0) return;
+        x0 = Math.max(0, x0 - 1); y0 = Math.max(0, y0 - 1); x1 = Math.min(aw - 1, x1 + 1); y1 = Math.min(ah - 1, y1 + 1);
+        const bw = x1 - x0 + 1, bh = y1 - y0 + 1; pred.mask.width = bw; pred.mask.height = bh;
+        const mc = pred.mask.getContext('2d'); const im = mc.createImageData(bw, bh); const d = im.data;
+        const put = (x, y) => { if (x >= x0 && x <= x1 && y >= y0 && y <= y1) d[((y - y0) * bw + (x - x0)) * 4 + 3] = 255; };
+        for (let i = 0; i < S0.length; i++) if (S0[i]) { const x = i % aw, y = (i - x) / aw; put(x, y); put(x - 1, y); put(x + 1, y); put(x, y - 1); put(x, y + 1); }
+        mc.putImageData(im, 0, 0);
+        pred.box = { x: x0 * k, y: y0 * k, w: Math.ceil(bw * k), h: Math.ceil(bh * k) }; pred.layer.width = pred.box.w; pred.layer.height = pred.box.h;
+      }
+      const B = pred.box; if (!B) return;
+      const lc = pred.layer.getContext('2d'); const dx = a[2] * k, dy = a[3] * k, sx = a[0] * k, sy = a[1] * k;
+      const X = B.x + dx, Y = B.y + dy;
+      // 1. where it is in the real picture: what was there before the drag
+      lc.globalCompositeOperation = 'source-over'; lc.clearRect(0, 0, B.w, B.h); lc.drawImage(pred.mask, 0, 0, B.w, B.h);
+      lc.globalCompositeOperation = 'source-in'; lc.drawImage(pred.ref, X, Y, B.w, B.h, 0, 0, B.w, B.h);
+      const U = pred.under; // (not seen yet what is under its starting place: that place stays as the real picture shows it)
+      if (!(U && U.seeds === D.seeds && B.x >= U.x && B.y >= U.y && B.x + B.w <= U.r && B.y + B.h <= U.b)) { lc.globalCompositeOperation = 'destination-out'; lc.drawImage(pred.mask, -dx, -dy, B.w, B.h); }
+      ctx.drawImage(pred.layer, X, Y);
+      // 2. the thing itself, as the real picture shows it, moved on by his finger travel since
+      const px = (sh.w * kx) / W, py = (sh.h * ky) / H;
+      lc.globalCompositeOperation = 'source-over'; lc.clearRect(0, 0, B.w, B.h); lc.drawImage(pred.mask, 0, 0, B.w, B.h);
+      lc.globalCompositeOperation = 'source-in'; lc.drawImage(L.pic, sh.x * kx + X * px, sh.y * ky + Y * py, B.w * px, B.h * py, 0, 0, B.w, B.h);
+      ctx.drawImage(pred.layer, X + sx, Y + sy);
+      const m = 2, ax = Math.floor(Math.min(X, X + sx)) - m, ay = Math.floor(Math.min(Y, Y + sy)) - m;
+      pred.dirty = { x: ax, y: ay, w: Math.ceil(Math.max(X, X + sx) + B.w) + m - ax, h: Math.ceil(Math.max(Y, Y + sy) + B.h) + m - ay };
+      drawnAhead++;
+    }
+    // the drag is over: what was learnt (how late the real picture runs) is kept here and noted on the computer
+    function aheadEnd() {
+      const p = pred; if (!p || !p.D) { pred = null; return; }
+      const D = p.D; const s = (performance.now() - p.t0) / 1000;
+      if (D.fits && !p.told && rttOf() != null) { try { const o = JSON.parse(localStorage.getItem('foxyPzBase') || '{}'); o[p.kind] = Math.round(D.L - rttOf()); localStorage.setItem('foxyPzBase', JSON.stringify(o)); } catch {} }
+      const late = p.lateN ? p.late / p.lateN : 0;
+      const row = { kind: p.kind, lagMs: p.told ? Math.round(late + D.L - SEEN) : D.fits ? Math.round(D.L + late) : null, drawMs: D.fits ? Math.round(D.L) : null, comeMs: Math.round(late), seeds: D.seeds, gain: Math.round(D.g * 100) / 100, frames: D.frames, perS: s > 0 ? Math.round(D.frames / s) : 0, lost: D.lost, moved: D.n0, flat: D.flat, ahead: drawnAhead, s: Math.round(s * 10) / 10 };
+      dropPred();
+      if (row.frames > 5) api('POST', `${base}/lag`, row).catch(() => {});
+      requestDraw(true);
+    }
+
+    // ----- the live line itself -----
+    const liveOn = () => !!(live && live.ws.readyState === 1 && live.kind);
+    const liveSay = (o) => { if (!liveOn()) return false; try { live.ws.send(JSON.stringify(o)); return true; } catch { return false; } };
+    // Ends it and gives back the decoder and pictures. A finger already down on it is let go by the computer (it sees the
+    // line close); one not sent yet carries on the old way.
+    function closeLive() {
+      clearTimeout(liveTimer); liveTimer = null;
+      const L = live; if (!L) return; live = null;
+      clearInterval(L.watch); clearInterval(L.timer); L.ws.onopen = L.ws.onmessage = L.ws.onclose = null; try { L.ws.close(); } catch {}
+      if (L.dec) { try { L.dec.close(); } catch {} }
+      if (L.pic && L.pic.close) { try { L.pic.close(); } catch {} }
+      L.pic = null; L.next = null;
+      clearTimeout(castOff); clearTimeout(predEnd); dropPred(); canvas.hidden = true; canvas.width = 1; canvas.height = 1; askedAt = 0;
+      if (finger && finger.live) {
+        if (finger.started) { finger = null; dot.hidden = true; } else finger.live = false;
+      }
+    }
+    // the line is down: the asked-for pictures carry on, and it is tried again, less often each time
+    function dropLive() {
+      closeLive();
+      if (alive && status === 'open' && !liveOff && !document.hidden) liveTimer = setTimeout(() => { liveTimer = null; openLive(); }, Math.min(15000, 1000 * 2 ** Math.min(4, liveTries++)));
+    }
+    function giveUpLive(why) { liveOff = true; console.warn(`[robot check] no live picture on this phone: ${why}`); closeLive(); }
+    const codecOf = (cfg) => { for (let i = 0; i + 4 < cfg.length; i++) if (cfg[i] === 0 && cfg[i + 1] === 0 && cfg[i + 2] === 1 && (cfg[i + 3] & 0x1f) === 7) return `avc1.${[cfg[i + 4], cfg[i + 5], cfg[i + 6]].map((x) => x.toString(16).padStart(2, '0')).join('')}`; return 'avc1.640033'; };
+    function h264(L, flags, bytes, ts) {
+      if (flags & 1) { L.config = bytes.slice(); L.needKey = true; if (L.dec) { try { L.dec.close(); } catch {} L.dec = null; } return; }
+      const key = !!(flags & 2);
+      const failed = (e) => { L.dec = null; L.needKey = true; if (++L.errs >= 3 && live === L) giveUpLive(String((e && e.message) || e)); };
+      if (!L.dec || L.dec.state === 'closed') {
+        if (!key || !L.config) return;
+        try {
+          L.dec = new VideoDecoder({
+            output: (fr) => { const T = L.meta.shift(); if (live !== L) { fr.close(); return; } if (L.pic) L.pic.close(); L.pic = fr; L.picT = T; aheadFrame(L); requestDraw(true); paintNote(); showMsg(''); },
+            error: failed,
+          });
+          L.dec.configure({ codec: codecOf(L.config), optimizeForLatency: true });
+        } catch (e) { failed(e); return; }
+        L.needKey = true; L.meta = [];
+      }
+      if (L.needKey && !key) return;
+      let d = bytes;
+      if (key) { d = new Uint8Array(L.config.length + bytes.length); d.set(L.config, 0); d.set(bytes, L.config.length); L.needKey = false; }
+      L.meta.push({ arr: performance.now(), ts });
+      if (!L.fedAt) L.fedAt = Date.now();
+      try { L.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (L.ts = (L.ts || 0) + 16666), data: d })); } catch (e) { failed(e); }
+    }
+    function jpeg(L, bytes, T) {
+      if (L.busy) { L.next = [bytes, T]; return; }
+      L.busy = true;
+      createImageBitmap(new Blob([bytes], { type: 'image/jpeg' })).then((bm) => {
+        if (live !== L) { bm.close(); return; }
+        if (L.pic) L.pic.close(); L.pic = bm; L.picAt = Date.now(); L.picT = T;
+        if (finger || Date.now() - upAt < 700) { if (canvas.hidden) draw(true); aheadFrame(L); requestDraw(true); paintNote(); showMsg(''); }
+      }).catch(() => {}).finally(() => { L.busy = false; if (L.next && live === L) { const n = L.next; L.next = null; jpeg(L, n[0], n[1]); } });
+    }
+    function openLive() {
+      if (!alive || status !== 'open' || live || liveOff || liveTimer || document.hidden || !has('captchalive') || typeof WebSocket !== 'function') return;
+      const at = currentBase(); if (!at || !store.token) return;
+      let ws; try { ws = new WebSocket(`${at.replace(/^http/, 'ws')}/phone/api/captcha-live`); } catch { return; }
+      ws.binaryType = 'arraybuffer';
+      const L = live = { ws, base: at, kind: null, pic: null, dec: null, config: null, needKey: true, meta: [], errs: 0, heard: Date.now() };
+      // (the token in the first message, never in the address: addresses get logged)
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: store.token, m: machine, id: cid, v: 3 }));
+      ws.onmessage = (m) => {
+        if (live !== L) return;
+        L.heard = Date.now();
+        if (typeof m.data === 'string') {
+          let j; try { j = JSON.parse(m.data); } catch { return; }
+          if (j.t === 'p') { (L.rtts || (L.rtts = [])).push(performance.now() - j.n); if (L.rtts.length > 9) L.rtts.shift(); return; }
+          if (j.t === 'meta') { for (let i = 0; i < 5; i++) setTimeout(timeLine, i * 120, L); L.timer = setInterval(timeLine, 1000, L);
+            if (j.kind === 'h264' ? typeof VideoDecoder !== 'function' : typeof createImageBitmap !== 'function') { giveUpLive('no decoder'); return; }
+            L.kind = j.kind; liveTries = 0;
+          } else if (j.t === 'status') onStatus(j);
+          return;
+        }
+        const u = new Uint8Array(m.data); const arr = performance.now(); const at8 = (o) => new DataView(m.data, o, 8).getFloat64(0);
+        if (u[0] === 1) h264(L, u[1], u.subarray(2), 0); else if (u[0] === 3) h264(L, u[1], u.subarray(10), at8(2));
+        else if (u[0] === 2) jpeg(L, u.subarray(6), { arr, ts: 0 });
+        else if (u[0] === 4) jpeg(L, u.subarray(14), { arr, ts: at8(6) });
+        else if (u[0] === 5) jpeg(L, u.subarray(22), { arr, ts: at8(6), n: at8(14) }); // (n = the finger move this picture shows, on this phone's clock)
+      };
+      ws.onclose = () => { if (live === L) dropLive(); };
+      // (the computer says something every 2.5 s: quiet for 7 = the line is dead, however open it looks. Video sent and no
+      // picture out of it = this decoder can't read it)
+      L.watch = setInterval(() => {
+        if (Date.now() - L.heard > 7000) dropLive();
+        else if (L.kind === 'h264' && L.fedAt && !L.pic && Date.now() - L.fedAt > 4000) giveUpLive('the video gave no picture');
+      }, 1000);
+    }
     function onStatus(f) {
       if (!f || !f.status || f.status === status) return;
       status = f.status;
       if (status === 'open') return;
+      closeLive();
       const t = status === 'solved' ? ['Solved', 'The job waiting on it carries on by itself.', 'ok']
         : status === 'dismissed' ? ['Set aside', 'The job waiting on it stops that part.', '']
           : ['It went away', 'The tab with the check was closed.', ''];
@@ -4020,26 +4320,36 @@
       setLive(status === 'solved' ? 'Solved' : 'Closed', status === 'solved' ? 'ok' : 'off');
       if (cvLoop) cvLoop.kick();
     }
+    const samePart = (a, b) => a && b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
     async function frameLoop() {
       while (alive && status === 'open') {
         if (document.hidden) { await sleep(600); continue; }
+        // (the live line has the picture: these are only asked now and then, for the part to show and the check's state;
+        // under a drag on a Chrome tab not at all, each one held the tab up)
+        const liveVideo = liveOn() && live.kind === 'h264' && !canvas.hidden;
+        if (liveOn() && live.kind === 'jpeg' && finger && finger.live && Date.now() - Math.max(live.picAt || 0, finger.at, askedAt) < 1500) { await sleep(120); continue; }
+        if (liveVideo && Date.now() - askedAt < 1500) { await sleep(150); continue; }
+        askedAt = Date.now();
         const my = ++reqSeq; const S = stageBox();
         const q = want ? `x=${Math.round(want.x)}&y=${Math.round(want.y)}&w=${Math.round(want.w)}&h=${Math.round(want.h)}&` : '';
-        const px = Math.round(Math.max(320, Math.min(1400, S.w * (window.devicePixelRatio || 2))));
+        const px = liveVideo ? 240 : Math.round(Math.max(320, Math.min(1400, S.w * (window.devicePixelRatio || 2))));
         try {
-          const f = await api('GET', `${base}/frame?${q}px=${px}&q=${finger || pinch ? 50 : 62}`, undefined, { timeout: 15000 });
+          const f = await api('GET', `${base}/frame?${q}px=${px}&q=${liveVideo ? 30 : finger || pinch ? 50 : 62}`, undefined, { timeout: 15000 });
           if (!alive) return;
           onStatus(f);
           if (f.status && f.status !== 'open') return;
+          if (f.stale) await sleep(200); // (the tab's pictures are being pushed: this is the last one taken before)
           if (f.viewport) vp = f.viewport;
           if (f.box !== undefined) box = f.box;
           if (!want && vp) want = fit(box || { x: 0, y: 0, w: vp.w, h: vp.h }); // (first look: zoomed on the check)
-          if (f.img && my > paintedSeq) {
+          // (under a finger on the live line the picture never changes its part: his finger is mapped to this one)
+          if (f.img && my > paintedSeq && (!finger || !finger.live || !shown || samePart(f.region, shown.region))) {
             paintedSeq = my; await paint(f);
-            const now = Date.now(); paints.push(now); while (paints.length && now - paints[0] > 3000) paints.shift();
-            setLive(`Live · ${Math.max(1, Math.round(paints.length / 3))}/s`, 'on');
+            if (!liveVideo) paintNote();
           }
           showMsg('');
+          if (live && live.base !== currentBase()) closeLive(); // (the other computer, or a new address)
+          openLive();
         } catch (e) {
           if (!alive) return;
           if (e.status === 404) { onStatus({ status: 'gone' }); return; }
@@ -4062,17 +4372,59 @@
       dot.style.transform = `translate(${cx - S.l}px, ${cy - S.t}px)`;
       dot.hidden = false; dot.classList.toggle('on', !!on);
     }
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const sayIn = (ev) => liveSay({ t: 'in', type: ev.type, x: r1(ev.x), y: r1(ev.y), n: ev.n || performance.now() });
+    // A finger lands. On the live line the picture ahead follows it from the first move; only the SENDING of the press
+    // waits (up to 90 ms: a second finger then makes it a zoom), and goes the moment the finger has moved 4 points.
+    function beginFinger(id, cx, cy, ts) {
+      const p = toPage(cx, cy); if (!p) return null;
+      finger = { id, g: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, seq: 0, t0: performance.now(), at: Date.now(), ts, cx, cy, pending: [{ type: 'down', x: p.x, y: p.y, t: 0 }], started: false, last: p, live: liveOn() };
+      if (finger.live) {
+        clearTimeout(castOff); clearTimeout(predEnd); dropPred();
+        if (live.kind === 'jpeg') liveSay({ t: 'cast', on: true });
+        if (aheadOn()) { const t = performance.now(); try { if (!aheadStart(live, p, t)) pred = { wait: { p, t, F: [] } }; } catch { dropPred(); } }
+      }
+      showDot(cx, cy, true);
+      return finger;
+    }
     function startFinger() {
       const f = finger; if (!f || f.started) return;
-      f.started = true; clearTimeout(f.wait); flush(f);
+      f.started = true; clearTimeout(f.wait);
+      if (f.live && liveOn()) { for (const ev of f.pending.splice(0)) sayIn(ev); return; }
+      f.live = false; flush(f);
       f.iv = setInterval(() => flush(f), 50);
     }
+    function moveFinger(cx, cy, ts) {
+      const f = finger; if (!f) return;
+      const p = toPage(cx, cy); if (!p) return;
+      if (ts > f.ts) f.ts = ts;
+      if (Math.abs(p.x - f.last.x) < 0.5 && Math.abs(p.y - f.last.y) < 0.5) return;
+      const ev = { type: 'move', x: r1(p.x), y: r1(p.y), t: Math.round(performance.now() - f.t0) };
+      f.last = p; showDot(cx, cy, true);
+      if (f.live && f.started) { sayIn(ev); aheadFinger(p); return; }
+      f.pending.push(ev);
+      if (f.live) { aheadFinger(p); if (Math.hypot(cx - f.cx, cy - f.cy) > 4) startFinger(); } // (moved: a drag, not the first of two fingers)
+    }
     function endFinger(cx, cy) {
-      const f = finger; if (!f) return; finger = null;
-      const p = toPage(cx, cy) || f.last;
-      f.pending.push({ type: 'up', x: p.x, y: p.y, t: Math.round(performance.now() - f.t0) });
-      f.started = true; clearTimeout(f.wait); clearInterval(f.iv); flush(f);
+      const f = finger; if (!f) return;
+      const p = (cx == null ? null : toPage(cx, cy)) || f.last;
+      const up = { type: 'up', x: p.x, y: p.y, t: Math.round(performance.now() - f.t0) };
+      upAt = Date.now();
+      if (f.live && !f.started) startFinger(); // (a tap: the press goes first)
+      finger = null;
+      clearTimeout(f.wait); clearInterval(f.iv);
+      if (f.live) {
+        sayIn(up);
+        if (pred && pred.D) { aheadFinger(p); clearTimeout(predEnd); predEnd = setTimeout(aheadEnd, Math.min(900, pred.D.L + 250)); } else dropPred();
+        if (live && live.kind === 'jpeg') { clearTimeout(castOff); castOff = setTimeout(() => liveSay({ t: 'cast', on: false }), 900); }
+      } else { f.pending.push(up); flush(f); }
       dot.classList.remove('on'); setTimeout(() => { if (!finger) dot.hidden = true; }, 350);
+    }
+    // two fingers landing before the press went out: a zoom, not a click, and nothing was sent
+    function cancelFinger() {
+      const f = finger; if (!f || f.started) return;
+      clearTimeout(f.wait); finger = null; dot.hidden = true;
+      if (f.live) { dropPred(); liveSay({ t: 'cast', on: false }); requestDraw(true); }
     }
     const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
@@ -4080,7 +4432,7 @@
       if (!shown || !shown.k) return;
       const m = mid(a, b);
       pinch = { d0: Math.max(10, dist(a, b)), m0: m, m, s: 1, p0: toPage(m.x, m.y), k: shown.k, ox: shown.ox, oy: shown.oy, region: shown.region };
-      img.style.transformOrigin = '0 0';
+      img.style.transformOrigin = '0 0'; canvas.style.transformOrigin = '0 0';
     }
     function movePinch(a, b) {
       const P = pinch; if (!P || !P.p0) return;
@@ -4089,39 +4441,39 @@
       P.s = Math.max(minK / P.k, Math.min(maxK / P.k, dist(a, b) / P.d0)); P.m = m;
       const u0 = (P.p0.x - P.region.x) * P.k; const v0 = (P.p0.y - P.region.y) * P.k;
       const tx = m.x - S.l - P.ox - u0 * P.s; const ty = m.y - S.t - P.oy - v0 * P.s;
-      img.style.transform = `translate(${tx}px, ${ty}px) scale(${P.s})`;
+      img.style.transform = canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${P.s})`;
     }
     function endPinch() {
       const P = pinch; pinch = null; if (!P || !P.p0 || !vp) return;
       const S = stageBox(); const k = P.k * P.s;
-      want = fit({ x: P.p0.x - (P.m.x - S.l) / k, y: P.p0.y - (P.m.y - S.t) / k, w: S.w / k, h: S.h / k });
+      want = fit({ x: P.p0.x - (P.m.x - S.l) / k, y: P.p0.y - (P.m.y - S.t) / k, w: S.w / k, h: S.h / k }); askedAt = 0;
     }
     stage.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      if (status !== 'open') return;
+      if (status !== 'open' || !e.isTrusted) return; // (only his real finger: never an event a script made)
       const ts = e.touches;
       if (ts.length >= 2) {
-        if (finger && !finger.started) { clearTimeout(finger.wait); finger = null; dot.hidden = true; } // (two fingers landing: a zoom, not a click)
+        cancelFinger(); // (two fingers landing: a zoom, not a click)
         if (!finger && !pinch) startPinch(ts[0], ts[1]);
         return;
       }
       if (pinch || finger) return;
-      const t = e.changedTouches[0]; const p = toPage(t.clientX, t.clientY);
-      if (!p) return;
-      finger = { id: t.identifier, g: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, seq: 0, t0: performance.now(), pending: [{ type: 'down', x: p.x, y: p.y, t: 0 }], started: false, last: p };
-      finger.wait = setTimeout(startFinger, 90); // (a second finger within 90 ms makes it a zoom)
-      showDot(t.clientX, t.clientY, true);
+      const t = e.changedTouches[0];
+      const f = beginFinger(t.identifier, t.clientX, t.clientY, e.timeStamp);
+      if (f) f.wait = setTimeout(startFinger, 90); // (a second finger within 90 ms makes it a zoom)
     }, { passive: false });
     stage.addEventListener('touchmove', (e) => {
       e.preventDefault();
       if (pinch && e.touches.length >= 2) { movePinch(e.touches[0], e.touches[1]); return; }
-      const f = finger; if (!f) return;
+      const f = finger; if (!f || !e.isTrusted) return;
       const t = [...e.changedTouches].find((x) => x.identifier === f.id); if (!t) return;
-      const p = toPage(t.clientX, t.clientY); if (!p) return;
-      if (Math.abs(p.x - f.last.x) < 0.5 && Math.abs(p.y - f.last.y) < 0.5) return;
-      f.pending.push({ type: 'move', x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, t: Math.round(performance.now() - f.t0) });
-      f.last = p; showDot(t.clientX, t.clientY, true);
+      moveFinger(t.clientX, t.clientY, e.timeStamp);
     }, { passive: false });
+    // (on the live line, the in-between places the screen noted since the last one, where the phone gives them)
+    stage.addEventListener('pointermove', (e) => {
+      const f = finger; if (!f || !f.live || !e.isTrusted || e.pointerType !== 'touch' || !e.isPrimary || !e.getCoalescedEvents) return;
+      for (const c of e.getCoalescedEvents()) if (c.timeStamp > f.ts) moveFinger(c.clientX, c.clientY, c.timeStamp);
+    });
     const touchEnd = (e) => {
       e.preventDefault();
       if (pinch) { if (e.touches.length < 2) endPinch(); return; }
@@ -4133,28 +4485,31 @@
     stage.addEventListener('touchcancel', touchEnd, { passive: false });
     // (a computer's mouse, for testing in a desktop browser: the same path)
     stage.addEventListener('mousedown', (e) => {
-      if (status !== 'open' || e.button !== 0) return;
-      const p = toPage(e.clientX, e.clientY); if (!p) return;
-      finger = { id: 'mouse', g: `${Date.now().toString(36)}m`, seq: 0, t0: performance.now(), pending: [{ type: 'down', x: p.x, y: p.y, t: 0 }], started: false, last: p };
-      startFinger(); showDot(e.clientX, e.clientY, true);
+      if (status !== 'open' || e.button !== 0 || !e.isTrusted) return;
+      if (beginFinger('mouse', e.clientX, e.clientY, e.timeStamp)) startFinger();
     });
     window.addEventListener('mousemove', function mm(e) {
       if (!alive) { window.removeEventListener('mousemove', mm); return; }
-      const f = finger; if (!f || f.id !== 'mouse') return;
-      const p = toPage(e.clientX, e.clientY); if (!p) return;
-      f.pending.push({ type: 'move', x: p.x, y: p.y, t: Math.round(performance.now() - f.t0) }); f.last = p; showDot(e.clientX, e.clientY, true);
+      if (finger && finger.id === 'mouse' && e.isTrusted) moveFinger(e.clientX, e.clientY, e.timeStamp);
     });
     window.addEventListener('mouseup', function mu(e) {
       if (!alive) { window.removeEventListener('mouseup', mu); return; }
       if (finger && finger.id === 'mouse') endFinger(e.clientX, e.clientY);
     });
+    // Off the screen: the finger is let go, and the line, the decoder and its pictures are given back (an iPhone is short of memory)
+    function onShown() {
+      if (!alive) return;
+      if (!document.hidden) { askedAt = 0; openLive(); return; }
+      if (finger && finger.live) { if (finger.started) endFinger(null, null); else cancelFinger(); }
+      closeLive();
+    }
 
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       const act = b.dataset.act;
       if (act === 'back') back('#/');
-      else if (act === 'zbox') { if (!vp) return; if (!box) toast('Couldn\'t find the check on the page; here is the whole tab.'); want = fit(box || { x: 0, y: 0, w: vp.w, h: vp.h }); }
-      else if (act === 'zall') { if (vp) want = fit({ x: 0, y: 0, w: vp.w, h: vp.h }); }
+      else if (act === 'zbox') { if (!vp) return; if (!box) toast('Couldn\'t find the check on the page; here is the whole tab.'); want = fit(box || { x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; }
+      else if (act === 'zall') { if (vp) { want = fit({ x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; } }
       else if (act === 'kbd') { typeRow.hidden = !typeRow.hidden; b.setAttribute('aria-pressed', String(!typeRow.hidden)); if (!typeRow.hidden) tin.focus(); }
       else if (act === 'tsend') typeIt();
       else if (act === 'kenter' || act === 'kback') { try { await send('/key', { key: act === 'kenter' ? 'Enter' : 'Backspace' }); } catch (err) { toast(err.message, 'err'); } }
@@ -4174,13 +4529,14 @@
       el,
       mounted() {
         const unbars = watchBars(el);
-        const ro = window.ResizeObserver ? new ResizeObserver(() => place()) : null; if (ro) ro.observe(stage);
-        unwatch = () => { unbars(); if (ro) ro.disconnect(); };
+        const ro = window.ResizeObserver ? new ResizeObserver(() => { place(); if (!canvas.hidden) requestDraw(true); }) : null; if (ro) ro.observe(stage);
+        document.addEventListener('visibilitychange', onShown);
+        unwatch = () => { unbars(); if (ro) ro.disconnect(); document.removeEventListener('visibilitychange', onShown); };
         api('GET', base).then((m) => { meta = m; paintMeta(); onStatus(m); }).catch((e) => { if (e.status === 404) onStatus({ status: 'gone' }); });
         frameLoop(); setTimeout(() => { if (alive) frameLoop(); }, 180); // (two pictures on the way at once: more of them per second)
       },
       onViewport() { place(); },
-      destroy() { alive = false; unwatch(); if (finger) { clearTimeout(finger.wait); clearInterval(finger.iv); } },
+      destroy() { alive = false; unwatch(); if (finger) { clearTimeout(finger.wait); clearInterval(finger.iv); } closeLive(); cancelAnimationFrame(drawRaf); },
     };
   }
 

@@ -691,6 +691,8 @@ body.kb .sv .seg { display: none; }
 .cvstage { position: absolute; left: 0; right: 0; top: var(--top-h, 60px); bottom: var(--bot-h, 120px); overflow: hidden; background: #050505; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .cvimg { position: absolute; display: block; max-width: none; opacity: 0; transition: opacity .2s; pointer-events: none; image-rendering: auto; }
 .cvimg.on { opacity: 1; }
+.cvcv { position: absolute; display: block; max-width: none; pointer-events: none; }
+.cvcv[hidden] { display: none; }
 .cvdot { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .85); background: rgba(255, 122, 26, .25); pointer-events: none; transition: opacity .2s; opacity: .5; }
 .cvdot.on { opacity: 1; }
 .cvmsg { position: absolute; left: 16px; right: 16px; top: 16px; padding: 10px 14px; border-radius: 12px; background: rgba(20, 20, 20, .9); border: 1px solid var(--line-2); color: var(--text-2); font-size: 14px; text-align: center; pointer-events: none; }
