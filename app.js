@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '47';
+  const APP_VERSION = '48';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -525,6 +525,43 @@
     return sh;
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && curSheet) curSheet.close(); });
+  // ---------- rename: from the ⋯ sheet, or by holding a session's name (owner 23 Dec 2026) ----------
+  function renameForm(sh, sid, was, saved, backBtn) {
+    sh.set('Rename', `<form class="rename"><input class="rin" type="text" maxlength="120" value="${esc(was)}" aria-label="New name" enterkeyhint="done" autocomplete="off"><button type="submit" class="btn primary">Save</button></form>`, '', backBtn);
+    const f = $('form', sh.body); const inp = $('.rin', sh.body); let busy = false;
+    const pick = () => { if (!inp.isConnected) return; inp.focus(); inp.select(); };
+    setTimeout(pick, 60);
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault(); if (busy) return;
+      const title = inp.value.trim(); if (!title) { inp.focus(); return; }
+      busy = true; f.classList.add('busy');
+      try {
+        await api('POST', `/sessions/${sid}/rename`, { title });
+        saved(title); sh.close(); toast('Renamed'); if (sessionsLoop) sessionsLoop.kick();
+      } catch (err) { toast(err.offline ? 'Can\'t reach your computers' : err.message, 'err'); }
+      busy = false; f.classList.remove('busy');
+    });
+    return pick;
+  }
+  // Hold `sel` inside root for half a second without moving: find(el) → { id, title }, then the rename sheet. The release is
+  // swallowed (it would open the session), and puts the keyboard up: iOS gives it only from a finger's own event.
+  function holdRename(root, sel, find, saved) {
+    root.addEventListener('contextmenu', (e) => { if (e.target.closest(sel)) e.preventDefault(); });
+    root.addEventListener('touchstart', (e) => {
+      const el = e.target.closest(sel); if (!el || e.touches.length !== 1 || curSheet || !has('rename')) return;
+      const t = e.target; const x = e.touches[0].clientX; const y = e.touches[0].clientY; let pick = null;
+      const move = (m) => { if (pick) m.stopPropagation(); /* (not a swipe back any more) */ else if (Math.hypot(m.touches[0].clientX - x, m.touches[0].clientY - y) > 9) off(); };
+      const end = (m) => { off(); if (pick) { if (m.cancelable) m.preventDefault(); pick(); } };
+      const off = () => { clearTimeout(tm); t.removeEventListener('touchmove', move); t.removeEventListener('touchend', end); t.removeEventListener('touchcancel', off); };
+      const tm = setTimeout(() => {
+        const s = find(el); if (!s || curSheet) { off(); return; }
+        const sh = sheet({ title: 'Rename', html: '' });
+        pick = renameForm(sh, encodeURIComponent(s.id), s.title || '', (title) => saved(s, title));
+      }, 500);
+      // (on the touched element itself: a redraw may take the row away, and its touch events with it)
+      t.addEventListener('touchmove', move, { passive: true }); t.addEventListener('touchend', end); t.addEventListener('touchcancel', off);
+    }, { passive: true });
+  }
   // ⌘F / Ctrl+F (a keyboard on an iPad or the Tesla): find, as on the computer
   document.addEventListener('keydown', (e) => {
     if (!(e.metaKey || e.ctrlKey) || e.altKey || String(e.key).toLowerCase() !== 'f' || !has('find')) return;
@@ -1492,6 +1529,7 @@
       const a = e.target.closest('a.srow');
       if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); }
     });
+    holdRename(groupsEl, 'a.srow', (a) => (data.sessions || []).find((x) => x.id === a.dataset.id), (s, title) => { const now = (data.sessions || []).find((x) => x.id === s.id); if (now) now.title = title; render(); });
     fres.addEventListener('click', (e) => {
       const b = e.target.closest('.hrow'); const h = b && fHits[Number(b.dataset.hit)]; if (!h) return;
       findGo = { ...h, q: fQ }; go(`#/s/${encodeURIComponent(h.id)}`, 'push');
@@ -2933,6 +2971,7 @@
     }
 
     el.addEventListener('click', (e) => { if (e.target.closest('[data-act="back"]')) back('#/'); });
+    holdRename(el, '.ttl', () => meta, (s, title) => { if (meta) meta.title = title; paintHeader(); });
 
     // ----- swipe right from anywhere = the back arrow (owner 8 Oct: thumb-friendly, start mid-screen) -----
     // Not from the box, a sheet, or something that can still scroll left (a wide code block / the terminal).
@@ -3049,20 +3088,7 @@
           const act = b.dataset.act;
           const run = async (fn) => { busy = true; b.classList.add('busy'); try { await fn(); } catch (err) { toast(err.offline ? 'Can\'t reach your computers' : err.message, 'err'); } busy = false; b.classList.remove('busy'); };
           if (act === 'rename') {
-            sh.set('Rename', `<form class="rename"><input class="rin" type="text" maxlength="120" value="${esc(meta ? meta.title || '' : '')}" aria-label="New name" enterkeyhint="done" autocomplete="off"><button type="submit" class="btn primary">Save</button></form>`, '', true);
-            const f = $('form', sh.body); const inp = $('.rin', sh.body);
-            setTimeout(() => { inp.focus(); inp.select(); }, 60);
-            f.addEventListener('submit', async (ev) => {
-              ev.preventDefault();
-              const title = inp.value.trim();
-              if (!title) { inp.focus(); return; }
-              await run(async () => {
-                await api('POST', `/sessions/${sid}/rename`, { title });
-                if (meta) meta.title = title;
-                paintHeader(); sh.close(); toast('Renamed');
-                if (sessionsLoop) sessionsLoop.kick();
-              });
-            });
+            renameForm(sh, sid, meta ? meta.title || '' : '', (title) => { if (meta) meta.title = title; paintHeader(); }, true);
             return;
           }
           if (act === 'under') {
