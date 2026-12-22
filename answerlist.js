@@ -7,14 +7,17 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const age = (t) => { if (!t) return ''; const m = Math.max(0, Math.floor((Date.now() - t) / 60000)); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
   const short = (s, n) => (s.length > n ? `${s.slice(0, n - 1).replace(/\s+\S*$/, '')}…` : s);
-  // o: { get(): the list, send(id, body), open(id), changed(n) }
+  // o: { get(): the list, send(id, body), open(id), changed(n), live(id): is this chat still open }
   window.FoxyAnswers = (o) => {
     let list = null, root = null, err = '', folded = true, going = null;
     const st = new Map(); // chat -> { key, pick: { question no: words }, text, wait: { timer, say, body }, sending, err }
     const sent = new Map(); // chat -> the message it answered: hidden until the chat says something new
     const S = (x) => { let s = st.get(x.id); if (!s) st.set(x.id, s = { key: x.key, pick: {}, text: '' }); if (x.key && s.key !== x.key && !s.sending) { s.key = x.key; s.pick = {}; s.err = ''; if (s.wait) { clearTimeout(s.wait.timer); s.wait = null; s.err = 'This chat has said something new. Nothing was sent.'; } } return s; };
+    const live = (id) => !o.live || !!o.live(id);
+    // A closed chat takes its question with it: the card goes, and an answer still in its 3 s is not sent (owner 22 Dec 2026)
+    function closed() { for (const s of st) if (s[1].wait && !live(s[0])) { clearTimeout(s[1].wait.timer); st.delete(s[0]); } draw(); tell(); }
     const has = (x) => x.asks.length || x.ask || x.dialog;
-    const shown = () => ((list && list.items) || []).filter((x) => sent.get(x.id) !== x.key || !x.key);
+    const shown = () => ((list && list.items) || []).filter((x) => live(x.id) && (sent.get(x.id) !== x.key || !x.key));
     const count = () => shown().filter(has).length;
     const tell = () => { if (o.changed) o.changed(count()); };
 
@@ -29,7 +32,7 @@
       s.err = ''; s.wait = { say, body, x, timer: setTimeout(() => go(x.id), HOLD) }; draw();
     }
     async function go(id) {
-      const s = st.get(id); if (!s || !s.wait) return;
+      const s = st.get(id); if (!s || !s.wait) return; if (!live(id)) { closed(); return; }
       const w = s.wait; clearTimeout(w.timer); s.wait = null; s.sending = w.say; draw();
       try { await o.send(id, { ...w.body, key: w.x.key }); sent.set(id, w.x.key); st.delete(id); }
       catch (e) { s.sending = ''; s.err = e.message || 'Not sent.'; const m = s.err; refresh(true).then(() => { if (o.toast && !(root && nodes.has(id))) o.toast(m); }); }
@@ -112,8 +115,8 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }); // (the phone app put away in those 3 s)
     window.addEventListener('pagehide', flush);
     return {
-      refresh, count, flush,
-      busy: () => [...st.values()].some((s) => s.wait || s.sending || s.text.trim()),
+      refresh, count, flush, closed,
+      busy: () => [...st].some(([id, s]) => live(id) && (s.wait || s.sending || s.text.trim())),
       mount(el) { root = el; root.innerHTML = ''; nodes.clear(); el.addEventListener('click', click); el.addEventListener('input', input); el.addEventListener('keydown', key); draw(); refresh(true); },
       unmount() { if (!root) return; root.removeEventListener('click', click); root.removeEventListener('input', input); root.removeEventListener('keydown', key); root = null; nodes.clear(); },
     };

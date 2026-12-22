@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '43';
+  const APP_VERSION = '44';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1250,11 +1250,12 @@
     open: (id) => { if (ansSheet) ansSheet.close(); go(`#/s/${encodeURIComponent(id)}`, 'push'); },
     toast: (m) => toast(m, 'err'),
     changed: () => subs.forEach((f) => f('answers')),
+    live: (id) => { const s = data.sessions && data.sessions.find((x) => x.id === id); return !data.sessions || (!!s && !s.ended && s.color !== 'off'); }, // (closed: its question goes too)
   });
   function answersKick() {
     if (!has('answers') || !data.sessions) return;
-    const sig = data.sessions.filter((s) => (s.color === 'blue' || s.color === 'half') && !s.quiet && !s.parked).map((s) => s.id).sort().join();
-    if (sig === ansSig) return; ansSig = sig;
+    const sig = data.sessions.filter((s) => (s.color === 'blue' || s.color === 'half') && !s.ended && !s.quiet && !s.parked).map((s) => s.id).sort().join();
+    if (sig === ansSig) return; ansSig = sig; setTimeout(answers.closed); /* (not inside this draw) */
     clearTimeout(ansTimer); ansTimer = setTimeout(() => answers.refresh(true), 300);
   }
   const answersLine = () => { const n = has('answers') ? answers.count() : 0; return n ? `<button type="button" class="anbar" data-act="answers"><b>${n}</b><span>${n === 1 ? 'chat asked' : 'chats asked'} you something</span><em>Answer</em></button>` : ''; };
