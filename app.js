@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '42';
+  const APP_VERSION = '43';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1253,7 +1253,7 @@
   });
   function answersKick() {
     if (!has('answers') || !data.sessions) return;
-    const sig = data.sessions.filter((s) => s.color === 'blue' && !s.quiet && !s.parked).map((s) => s.id).sort().join();
+    const sig = data.sessions.filter((s) => (s.color === 'blue' || s.color === 'half') && !s.quiet && !s.parked).map((s) => s.id).sort().join();
     if (sig === ansSig) return; ansSig = sig;
     clearTimeout(ansTimer); ansTimer = setTimeout(() => answers.refresh(true), 300);
   }
