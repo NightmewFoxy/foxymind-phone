@@ -823,6 +823,7 @@ mark.fhit.cur { background: var(--accent); color: var(--accent-ink); box-shadow:
 .an-q + .an-q { margin-top: 14px; }
 .an-q p { display: flex; gap: 8px; margin: 0 0 8px; font-size: var(--an-q); line-height: 1.42; font-weight: 550; color: var(--text); overflow-wrap: anywhere; }
 .an-q p span { min-width: 0; }
+.an-m { margin: 0 0 10px; font-size: var(--an-t); line-height: 1.5; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .an-q p i { flex: none; font-style: normal; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .an-bs { display: flex; flex-wrap: wrap; gap: 6px; }
 .an-bs.said { flex-direction: column; }

@@ -57,7 +57,7 @@
       if (a.kind === 'yesno') b = `<div class="an-bs${a.yes || a.no ? ' said' : ''}">${btn(i, 'Yes', on('Yes'), a.yes, 'y', tail)}${btn(i, 'No', on('No'), a.no, '', tail)}</div>`;
       else if (a.kind === 'do') b = `<div class="an-bs">${btn(i, 'Done', on('Done'), '', '', tail)}</div>`;
       else if (a.opts && a.opts.length) b = `<div class="an-bs said">${a.opts.map((v) => btn(i, v, on(v), '', '', tail)).join('')}</div>`;
-      return `<div class="an-q"><p>${many ? `<i>${i + 1}</i>` : ''}<span>${esc(a.q)}</span></p>${b}</div>`;
+      return `<div class="an-q"><p>${many ? `<i>${i + 1}</i>` : ''}<span>${esc(a.q)}</span></p>${a.more ? `<div class="an-m">${esc(a.more)}</div>` : ''}${b}</div>`;
     }
     function cardHtml(x, s) {
       const top = `<button type="button" class="an-h" data-a="open" title="Open this chat"><b>${esc(x.title || 'Untitled')}</b><span>${esc(x.folder || '')}</span><time></time></button>`;
