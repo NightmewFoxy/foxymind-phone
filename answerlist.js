@@ -1,7 +1,7 @@
 // The Answers list (owner 22 Dec 2026: "build it"): every chat that waits for him with its question, answered here
 // without opening the chat. One file for both: the window's title bar (public/app.js) and the iPhone app (phone/www).
 // The server reads the questions (lib/answers.js). A tap waits 3 s with Undo, then goes; several questions in one chat
-// go together. A newer message in the chat doesn't stop an answer or clear what he picked (owner 22 Dec 2026).
+// go together, and the ones he left stay listed (owner 23 Dec 2026). A newer message in the chat doesn't stop an answer or clear what he picked (owner 22 Dec 2026).
 (() => {
   const HOLD = 3000;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,7 +34,7 @@
     async function go(id) {
       const s = st.get(id); if (!s || !s.wait) return; if (!live(id)) { closed(); return; }
       const w = s.wait; clearTimeout(w.timer); s.wait = null; s.sending = w.say; draw();
-      try { const r = await o.send(id, { ...w.body, key: w.x.key, at: w.x.at }); sent.set(id, (r && r.key) || w.x.key); st.delete(id); }
+      try { const r = await o.send(id, { ...w.body, key: w.x.key, at: w.x.at }); const x = list && list.items.find((y) => y.id === id); const rest = x && w.body.about ? x.asks.filter((a) => !w.body.about.includes(a.q)) : []; if (rest.length) { x.asks = rest; x.key = ''; } else sent.set(id, (r && r.key) || w.x.key); st.delete(id); }
       catch (e) { s.sending = ''; s.err = e.message || 'Not sent.'; const m = s.err; refresh(true).then(() => { if (o.toast && !(root && nodes.has(id))) o.toast(m); }); }
       draw(); tell(); setTimeout(() => refresh(true), 1500);
     }
