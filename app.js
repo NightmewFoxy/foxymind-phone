@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '45';
+  const APP_VERSION = '47';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath

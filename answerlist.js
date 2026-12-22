@@ -1,7 +1,7 @@
 // The Answers list (owner 22 Dec 2026: "build it"): every chat that waits for him with its question, answered here
 // without opening the chat. One file for both: the window's title bar (public/app.js) and the iPhone app (phone/www).
 // The server reads the questions (lib/answers.js). A tap waits 3 s with Undo, then goes; several questions in one chat
-// go together. The server refuses an answer to a message that isn't the chat's last one any more.
+// go together. A newer message in the chat doesn't stop an answer or clear what he picked (owner 22 Dec 2026).
 (() => {
   const HOLD = 3000;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,7 +12,7 @@
     let list = null, root = null, err = '', folded = true, going = null;
     const st = new Map(); // chat -> { key, pick: { question no: words }, text, wait: { timer, say, body }, sending, err }
     const sent = new Map(); // chat -> the message it answered: hidden until the chat says something new
-    const S = (x) => { let s = st.get(x.id); if (!s) st.set(x.id, s = { key: x.key, pick: {}, text: '' }); if (x.key && s.key !== x.key && !s.sending) { s.key = x.key; s.pick = {}; s.err = ''; if (s.wait) { clearTimeout(s.wait.timer); s.wait = null; s.err = 'This chat has said something new. Nothing was sent.'; } } return s; };
+    const S = (x) => { let s = st.get(x.id); if (!s) st.set(x.id, s = { key: x.key, pick: {}, text: '' }); if (x.key && s.key !== x.key && !s.sending) { const was = s.asks || [], had = s.pick; s.key = x.key; s.pick = {}; s.err = ''; x.asks.forEach((a, i) => { const j = was.indexOf(a.q); if (j >= 0 && had[j]) s.pick[i] = had[j]; }); } if (!s.sending) s.asks = x.asks.map((a) => a.q); return s; };
     const live = (id) => !o.live || !!o.live(id);
     // A closed chat takes its question with it: the card goes, and an answer still in its 3 s is not sent (owner 22 Dec 2026)
     function closed() { for (const s of st) if (s[1].wait && !live(s[0])) { clearTimeout(s[1].wait.timer); st.delete(s[0]); } draw(); tell(); }
@@ -34,7 +34,7 @@
     async function go(id) {
       const s = st.get(id); if (!s || !s.wait) return; if (!live(id)) { closed(); return; }
       const w = s.wait; clearTimeout(w.timer); s.wait = null; s.sending = w.say; draw();
-      try { await o.send(id, { ...w.body, key: w.x.key }); sent.set(id, w.x.key); st.delete(id); }
+      try { const r = await o.send(id, { ...w.body, key: w.x.key, at: w.x.at }); sent.set(id, (r && r.key) || w.x.key); st.delete(id); }
       catch (e) { s.sending = ''; s.err = e.message || 'Not sent.'; const m = s.err; refresh(true).then(() => { if (o.toast && !(root && nodes.has(id))) o.toast(m); }); }
       draw(); tell(); setTimeout(() => refresh(true), 1500);
     }
@@ -88,7 +88,7 @@
       if (fin._html !== fh) { fin._html = fh; fin.innerHTML = fh; }
     }
     const itemOf = (el) => { const c = el.closest('[data-id]'); return c && list ? list.items.find((x) => x.id === c.dataset.id) : null; };
-    function send(x) { const s = S(x); const t = words(x, s); if (t) hold(x, { text: t }, x.asks.length < 2 ? t : [...x.asks.map((a, i) => s.pick[i]).filter(Boolean), ...(s.text.trim() ? [s.text.trim()] : [])].join(' · ')); }
+    function send(x) { const s = S(x); const t = words(x, s); const on = x.asks.filter((a, i) => s.pick[i]); if (t) hold(x, { text: t, about: (on.length ? on : x.asks).map((a) => a.q) }, x.asks.length < 2 ? t : [...x.asks.map((a, i) => s.pick[i]).filter(Boolean), ...(s.text.trim() ? [s.text.trim()] : [])].join(' · ')); }
     function click(e) {
       const b = e.target.closest('[data-a]'); if (!b || !root.contains(b)) return; const a = b.dataset.a;
       e.stopPropagation(); // (a redraw takes the button out of the page: "a click outside" would close the list)
