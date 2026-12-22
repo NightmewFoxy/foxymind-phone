@@ -1,7 +1,7 @@
 // The Answers list (owner 22 Dec 2026: "build it"): every chat that waits for him with its question, answered here
 // without opening the chat. One file for both: the window's title bar (public/app.js) and the iPhone app (phone/www).
-// The server reads the questions (lib/answers.js). A tap waits 3 s with Undo, then goes; several questions in one chat
-// go together, and the ones he left stay listed (owner 23 Dec 2026). A newer message in the chat doesn't stop an answer or clear what he picked (owner 22 Dec 2026).
+// The server reads the questions (lib/answers.js). A tap waits 3 s with Undo, then goes, by itself: the chat's other
+// questions stay as they are (owner 23 Dec 2026). Taps within those 3 s go together. A newer message in the chat doesn't stop an answer or clear what he picked (owner 22 Dec 2026).
 (() => {
   const HOLD = 3000;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,9 +10,9 @@
   // o: { get(): the list, send(id, body), open(id), changed(n), live(id): is this chat still open }
   window.FoxyAnswers = (o) => {
     let list = null, root = null, err = '', folded = true, going = null;
-    const st = new Map(); // chat -> { key, pick: { question no: words }, text, wait: { timer, say, body }, sending, err }
+    const st = new Map(); // chat -> { key, pick: { question: words }, text, wait: { timer, say, body }, sending, err }
     const sent = new Map(); // chat -> the message it answered: hidden until the chat says something new
-    const S = (x) => { let s = st.get(x.id); if (!s) st.set(x.id, s = { key: x.key, pick: {}, text: '' }); if (x.key && s.key !== x.key && !s.sending) { const was = s.asks || [], had = s.pick; s.key = x.key; s.pick = {}; s.err = ''; x.asks.forEach((a, i) => { const j = was.indexOf(a.q); if (j >= 0 && had[j]) s.pick[i] = had[j]; }); } if (!s.sending) s.asks = x.asks.map((a) => a.q); return s; };
+    const S = (x) => { let s = st.get(x.id); if (!s) st.set(x.id, s = { key: x.key, pick: {}, text: '' }); if (x.key && s.key !== x.key && !s.sending) { const had = s.pick; s.key = x.key; s.pick = {}; s.err = ''; for (const a of x.asks) if (had[a.q]) s.pick[a.q] = had[a.q]; } return s; };
     const live = (id) => !o.live || !!o.live(id);
     // A closed chat takes its question with it: the card goes, and an answer still in its 3 s is not sent (owner 22 Dec 2026)
     function closed() { for (const s of st) if (s[1].wait && !live(s[0])) { clearTimeout(s[1].wait.timer); st.delete(s[0]); } draw(); tell(); }
@@ -23,34 +23,45 @@
 
     // what goes to the chat: one question = his word (and what he typed); several = a line for each he answered
     function words(x, s) {
-      const t = s.text.trim(); const picks = Object.keys(s.pick).map(Number).sort((a, b) => a - b);
-      if (x.asks.length < 2) return picks.length ? (t ? `${s.pick[picks[0]].replace(/[.]$/, '')}. ${t}` : s.pick[picks[0]]) : t;
-      return [...picks.map((i) => `${i + 1}. ${short(x.asks[i].q, 160)} → ${s.pick[i]}`), ...(t ? [t] : [])].join('\n');
+      const t = s.text.trim(); const p = x.asks.length ? s.pick[x.asks[0].q] : '';
+      if (x.asks.length < 2) return p ? (t ? `${p.replace(/[.]$/, '')}. ${t}` : p) : t;
+      return [...x.asks.map((a, i) => (s.pick[a.q] ? `${i + 1}. ${short(a.q, 160)} → ${s.pick[a.q]}` : '')).filter(Boolean), ...(t ? [t] : [])].join('\n');
     }
     function hold(x, body, say) {
       const s = S(x); if (s.wait || s.sending) return;
       s.err = ''; s.wait = { say, body, x, timer: setTimeout(() => go(x.id), HOLD) }; draw();
     }
+    // One of several: only the questions he tapped go, the card stays. Typing a note holds them until Send.
+    const picked = (x, s) => x.asks.filter((a) => s.pick[a.q]);
+    function arm(x) {
+      const s = S(x); if (s.sending) { draw(); return; } // (picked while others are on their way: armed after them)
+      if (s.wait) clearTimeout(s.wait.timer); s.wait = null; s.err = ''; const on = picked(x, s);
+      if (on.length) s.wait = { many: on.map((a) => a.q), note: s.text, x, say: 'x', body: { text: words(x, s), about: on.map((a) => a.q) }, timer: setTimeout(() => go(x.id), HOLD) };
+      draw();
+    }
     async function go(id) {
       const s = st.get(id); if (!s || !s.wait) return; if (!live(id)) { closed(); return; }
-      const w = s.wait; clearTimeout(w.timer); s.wait = null; s.sending = w.say; draw();
-      try { const r = await o.send(id, { ...w.body, key: w.x.key, at: w.x.at }); const x = list && list.items.find((y) => y.id === id); const rest = x && w.body.about ? x.asks.filter((a) => !w.body.about.includes(a.q)) : []; if (rest.length) { x.asks = rest; x.key = ''; } else sent.set(id, (r && r.key) || w.x.key); st.delete(id); }
-      catch (e) { s.sending = ''; s.err = e.message || 'Not sent.'; const m = s.err; refresh(true).then(() => { if (o.toast && !(root && nodes.has(id))) o.toast(m); }); }
-      draw(); tell(); setTimeout(() => refresh(true), 1500);
+      const w = s.wait; clearTimeout(w.timer); s.wait = null; s.sending = w.say; s.many = w.many || null; draw();
+      const cur = w.many && list && list.items.find((y) => y.id === id);
+      try { const r = await o.send(id, { ...w.body, key: (cur && cur.key) || w.x.key, at: w.x.at }); const x = list && list.items.find((y) => y.id === id); const rest = x && w.body.about ? x.asks.filter((a) => !w.body.about.includes(a.q)) : []; if (rest.length) { x.asks = rest; x.key = ''; } else sent.set(id, (r && r.key) || w.x.key);
+        if (w.many && rest.length) { s.sending = ''; s.many = null; for (const q of w.many) delete s.pick[q]; if (s.text === w.note) s.text = ''; if (nodes.has(id)) { const t = nodes.get(id).querySelector('textarea'); if (t) t.value = s.text; } if (!s.text.trim() && picked(x, s).length) arm(x); } else st.delete(id); }
+      catch (e) { s.sending = ''; s.many = null; s.err = e.message || 'Not sent.'; const m = s.err; refresh(true).then(() => { if (o.toast && !(root && nodes.has(id))) o.toast(m); }); }
+      draw(); tell(); setTimeout(() => refresh(true), w.many ? 300 : 1500);
     }
     const flush = () => { for (const [id, s] of st) if (s.wait) go(id); };
 
-    const btn = (i, v, on, note, cls = '') => `<button type="button" class="an-b ${cls}${on ? ' on' : ''}" data-a="pick" data-i="${i}" data-v="${esc(v)}" aria-pressed="${!!on}"><b>${esc(short(v, 160))}</b>${note ? `<span>${esc(note)}</span>` : ''}</button>`;
+    const btn = (i, v, on, note, cls = '', tail = '') => `<button type="button" class="an-b ${cls}${on ? ' on' : ''}" data-a="pick" data-i="${i}" data-v="${esc(v)}" aria-pressed="${!!on}"><b>${esc(short(v, 160))}</b>${note ? `<span>${esc(note)}</span>` : ''}${on && tail ? `<em>${tail}</em>` : ''}</button>`;
     function askHtml(x, s, a, i) {
-      const on = (v) => s.pick[i] === v; const many = x.asks.length > 1; let b = '';
-      if (a.kind === 'yesno') b = `<div class="an-bs${a.yes || a.no ? ' said' : ''}">${btn(i, 'Yes', on('Yes'), a.yes, 'y')}${btn(i, 'No', on('No'), a.no)}</div>`;
-      else if (a.kind === 'do') b = `<div class="an-bs">${btn(i, 'Done', on('Done'), '')}</div>`;
-      else if (a.opts && a.opts.length) b = `<div class="an-bs said">${a.opts.map((v) => btn(i, v, on(v), '')).join('')}</div>`;
+      const on = (v) => s.pick[a.q] === v; const many = x.asks.length > 1; let b = '';
+      const tail = s.many && s.many.includes(a.q) ? 'Sending…' : s.wait && s.wait.many && s.wait.many.includes(a.q) ? 'Undo' : '';
+      if (a.kind === 'yesno') b = `<div class="an-bs${a.yes || a.no ? ' said' : ''}">${btn(i, 'Yes', on('Yes'), a.yes, 'y', tail)}${btn(i, 'No', on('No'), a.no, '', tail)}</div>`;
+      else if (a.kind === 'do') b = `<div class="an-bs">${btn(i, 'Done', on('Done'), '', '', tail)}</div>`;
+      else if (a.opts && a.opts.length) b = `<div class="an-bs said">${a.opts.map((v) => btn(i, v, on(v), '', '', tail)).join('')}</div>`;
       return `<div class="an-q"><p>${many ? `<i>${i + 1}</i>` : ''}<span>${esc(a.q)}</span></p>${b}</div>`;
     }
     function cardHtml(x, s) {
       const top = `<button type="button" class="an-h" data-a="open" title="Open this chat"><b>${esc(x.title || 'Untitled')}</b><span>${esc(x.folder || '')}</span><time></time></button>`;
-      if (s.wait || s.sending) return `${top}<div class="an-w"><span>${s.wait ? 'Sending' : 'Sending…'}</span><b>${esc(short((s.wait ? s.wait.say : s.sending).replace(/\n/g, ' · '), 120))}</b>${s.wait ? '<button type="button" class="an-undo" data-a="undo">Undo</button>' : ''}</div>`;
+      if ((s.wait && !s.wait.many) || (s.sending && !s.many)) return `${top}<div class="an-w"><span>${s.wait ? 'Sending' : 'Sending…'}</span><b>${esc(short((s.wait ? s.wait.say : s.sending).replace(/\n/g, ' · '), 120))}</b>${s.wait ? '<button type="button" class="an-undo" data-a="undo">Undo</button>' : ''}</div>`;
       let mid;
       if (x.ask) {
         const q = x.ask.questions[0]; const one = x.ask.questions.length === 1 && !q.multi;
@@ -63,7 +74,7 @@
     // Cards are kept between draws (a card is rebuilt only when what it says changed), so a box he types in stays put
     const nodes = new Map();
     function fit(t) { t.style.height = 'auto'; t.style.height = `${Math.min(120, t.scrollHeight)}px`; }
-    function ready(n, x, s) { const b = n.querySelector('.an-go'); if (b) { const y = !!words(x, s); b.disabled = !y; b.closest('.an-t').classList.toggle('ready', y); } }
+    function ready(n, x, s) { const b = n.querySelector('.an-go'); if (b) { const y = !!s.text.trim() || (picked(x, s).length > 0 && !s.wait && !s.sending); b.disabled = !y; b.closest('.an-t').classList.toggle('ready', y); } }
     function draw() {
       if (!root) return;
       const all = shown(); const top = all.filter(has), rest = all.filter((x) => !has(x));
@@ -88,7 +99,7 @@
       if (fin._html !== fh) { fin._html = fh; fin.innerHTML = fh; }
     }
     const itemOf = (el) => { const c = el.closest('[data-id]'); return c && list ? list.items.find((x) => x.id === c.dataset.id) : null; };
-    function send(x) { const s = S(x); const t = words(x, s); const on = x.asks.filter((a, i) => s.pick[i]); if (t) hold(x, { text: t, about: (on.length ? on : x.asks).map((a) => a.q) }, x.asks.length < 2 ? t : [...x.asks.map((a, i) => s.pick[i]).filter(Boolean), ...(s.text.trim() ? [s.text.trim()] : [])].join(' · ')); }
+    function send(x) { const s = S(x); const t = words(x, s); if (!t) return; if (x.asks.length > 1 && picked(x, s).length) arm(x); else hold(x, { text: t, about: x.asks.map((a) => a.q) }, t); }
     function click(e) {
       const b = e.target.closest('[data-a]'); if (!b || !root.contains(b)) return; const a = b.dataset.a;
       e.stopPropagation(); // (a redraw takes the button out of the page: "a click outside" would close the list)
@@ -99,12 +110,13 @@
       else if (a === 'opt') hold(x, { option: Number(b.dataset.n) }, b.dataset.v);
       else if (a === 'send') send(x);
       else if (a === 'pick') {
-        const i = Number(b.dataset.i), v = b.dataset.v; s.err = '';
-        if (x.asks.length < 2) { s.pick = { 0: v }; send(x); return; }
-        if (s.pick[i] === v) delete s.pick[i]; else s.pick[i] = v; draw();
+        const a = x.asks[Number(b.dataset.i)], v = b.dataset.v; if (!a || (s.many && s.many.includes(a.q))) return; s.err = '';
+        if (x.asks.length < 2) { s.pick = { [a.q]: v }; send(x); return; }
+        if (s.pick[a.q] === v) delete s.pick[a.q]; else s.pick[a.q] = v;
+        if (s.text.trim()) { if (s.wait) clearTimeout(s.wait.timer); s.wait = null; draw(); } else arm(x);
       }
     }
-    function input(e) { if (e.target.tagName !== 'TEXTAREA') return; const x = itemOf(e.target); if (!x) return; S(x).text = e.target.value; fit(e.target); ready(e.target.closest('.an-c'), x, S(x)); }
+    function input(e) { if (e.target.tagName !== 'TEXTAREA') return; const x = itemOf(e.target); if (!x) return; const s = S(x); s.text = e.target.value; if (s.wait && s.wait.many) { clearTimeout(s.wait.timer); s.wait = null; const n = e.target.closest('.an-c'); for (const m of n.querySelectorAll('em')) m.remove(); n._html = cardHtml(x, s); /* (not drawn anew: he is typing in it) */ } fit(e.target); ready(e.target.closest('.an-c'), x, S(x)); }
     function key(e) { if (e.target.tagName === 'TEXTAREA' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); const x = itemOf(e.target); if (x) send(x); } }
 
     async function refresh(fresh) {
