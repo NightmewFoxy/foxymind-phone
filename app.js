@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '41';
+  const APP_VERSION = '42';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -1241,6 +1241,27 @@
   }
 
   // ---------- the bell: the Mac's notifications ----------
+  // The Answers list (owner 22 Dec 2026): every waiting chat's question, answered without opening it (answerlist.js, the
+  // window's own). Read again when the waiting chats change, and every 5 s while the list is open.
+  let ansSig = null; let ansTimer = null; let ansSheet = null; let ansPoll = null;
+  const answers = window.FoxyAnswers({
+    get: (fresh) => api('GET', `/answers${fresh ? '?fresh=1' : ''}`),
+    send: (id, body) => api('POST', `/answers/${encodeURIComponent(id)}`, body, { timeout: 25000 }),
+    open: (id) => { if (ansSheet) ansSheet.close(); go(`#/s/${encodeURIComponent(id)}`, 'push'); },
+    toast: (m) => toast(m, 'err'),
+    changed: () => subs.forEach((f) => f('answers')),
+  });
+  function answersKick() {
+    if (!has('answers') || !data.sessions) return;
+    const sig = data.sessions.filter((s) => s.color === 'blue' && !s.quiet && !s.parked).map((s) => s.id).sort().join();
+    if (sig === ansSig) return; ansSig = sig;
+    clearTimeout(ansTimer); ansTimer = setTimeout(() => answers.refresh(true), 300);
+  }
+  const answersLine = () => { const n = has('answers') ? answers.count() : 0; return n ? `<button type="button" class="anbar" data-act="answers"><b>${n}</b><span>${n === 1 ? 'chat asked' : 'chats asked'} you something</span><em>Answer</em></button>` : ''; };
+  function openAnswers() {
+    ansSheet = sheet({ title: 'Answers', html: '<div class="ans"></div>', cls: 'tall full', onClose() { ansSheet = null; clearInterval(ansPoll); answers.unmount(); } });
+    answers.mount($('.ans', ansSheet.body)); clearInterval(ansPoll); ansPoll = setInterval(() => { if (!document.hidden) answers.refresh(); }, 5000);
+  }
   function openBell() {
     const body = () => {
       const n = data.notes;
@@ -1356,7 +1377,7 @@
         <div class="searchrow"><label class="search">${I.search}<input type="search" class="sq" placeholder="Search sessions" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search sessions"><button type="button" class="sclear" data-act="sclear" aria-label="Clear search" hidden>${I.xsmall}</button></label></div>
         <div class="offline-slot">${offlineBanner()}</div>
       </header>
-      <div class="scroll can-stale"><div class="cvline"></div><div class="pcline"></div><div class="groups"></div><div class="fres"></div></div>
+      <div class="scroll can-stale"><div class="cvline"></div><div class="anline"></div><div class="pcline"></div><div class="groups"></div><div class="fres"></div></div>
       ${tabbar('sessions')}`);
     const groupsEl = $('.groups', el);
     const subrow = $('.subrow .counts', el);
@@ -1381,6 +1402,8 @@
       const cvh = captchaLines();
       if (cvline.innerHTML !== cvh) cvline.innerHTML = cvh;
       pcline.innerHTML = pcStatusLine();
+      answersKick();
+      { const a = $('.anline', el); const h = answersLine(); if (a.innerHTML !== h) a.innerHTML = h; }
       const c = data.counts || {};
       const waiting = c.blue || 0;
       const working = (c.orange || 0) + (c.half || 0);
@@ -1457,6 +1480,7 @@
       const act = b.dataset.act;
       if (act === 'sclear') { sq.value = ''; query = ''; b.hidden = true; render(); runFind(''); sq.focus(); }
       else if (act === 'bell') openBell();
+      else if (act === 'answers') openAnswers();
       else if (act === 'smore') openSessionsMore();
       else if (act === 'pcwake') wakePc(b);
       else if (act === 'mvstop') stopMoving(b);
