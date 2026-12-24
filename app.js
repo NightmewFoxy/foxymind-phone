@@ -103,9 +103,12 @@
       m.preroll = () => { const p = m.ring.splice(0); m.ringLen = 0; return p; };
       if (m.dead) throw new Error('stopped');
       return m;
-    } catch (e) { micRelease(m); throw e; }
+    } catch (e) { micRelease(m); try { if (m.stream) m.stream.getTracks().forEach((t) => t.stop()); } catch (e2) {} throw e; } // (cancelled while it opened: the release came before the stream did)
   }
-  function micLetGo() { const m = mic; if (!m) return; m.onPcm = null; clearTimeout(m.letGo); }
+  // The Tesla pauses the car's music for as long as a mic is open (owner 24 Dec 2026: "after I finish speaking, the music
+  // still doesn't play"), so the mic closes with every stop. Only iOS keeps it open (it forgets the mic permission).
+  // Never test for "Tesla" here: the car's browser paired as plain "Browser", its name is not in the user agent.
+  function micLetGo() { const m = mic; if (!m) return; m.onPcm = null; clearTimeout(m.letGo); if (!isIOS) micRelease(m); }
   function micRelease(m) {
     if (!m || m.dead) return; m.dead = true; if (mic === m) mic = null;
     const wasRecording = !!m.onPcm;
@@ -2784,7 +2787,7 @@
       });
       try {
         const m = await micOpen(); // (in the tap itself the first time: iOS wants that)
-        if (rec !== r) return; // (cancelled or failed meanwhile)
+        if (rec !== r) { if (!rec) micLetGo(); return; } // (cancelled or failed meanwhile)
         for (const pcm of m.preroll()) { r.queue.push(pcm); r.all.push(pcm); } // (the moment just before the tap)
         r.m = m; r.lastAt = Date.now(); r.zero = 0;
         r.hear = (pcm, rms, sec) => {
@@ -2809,7 +2812,7 @@
       if (r.revived > 1) { r.reviving = false; micFail(r, new Error('the phone\'s mic sends only silence. Close the app fully, open it again, then tap the mic.')); return; }
       try {
         const m = await micOpen();
-        if (rec !== r || r.closed) return;
+        if (rec !== r || r.closed) { if (!rec) micLetGo(); return; }
         r.m = m; r.zero = 0; r.lastAt = Date.now(); m.listen(r.hear);
       } catch (e) { micFail(r, e); } finally { r.reviving = false; }
     }
