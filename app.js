@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '52';
+  const APP_VERSION = '53';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -631,8 +631,9 @@
     set();
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(set);
-      if (top) ro.observe(top);
-      if (bot) ro.observe(bot);
+      // (the whole bar, padding too: the iPhone's notch padding can come after the first look, and then the page sat under the bars)
+      if (top) ro.observe(top, { box: 'border-box' });
+      if (bot) ro.observe(bot, { box: 'border-box' });
       return () => ro.disconnect();
     }
     return () => {};
@@ -4001,7 +4002,7 @@
     let live = null; let liveTries = 0; let liveTimer = null; let liveOff = false; // (liveOff: this phone can't use the line)
     let pred = null; let predEnd = null; let castOff = null; let upAt = 0; let askedAt = 0; let drawRaf = 0; let drawFresh = false; let drawnAhead = 0;
     let alive = true; let status = 'open';
-    let vp = null; let box = null; let want = null; let shown = null;
+    let vp = null; let box = null; let want = null; let shown = null; let ownPart = false; // (ownPart: he chose the part himself)
     let reqSeq = 0; let paintedSeq = 0; const paints = [];
     let pinch = null; let finger = null; let unwatch = () => {};
 
@@ -4062,6 +4063,16 @@
       const fw = L.pic.displayWidth || L.pic.width; const fh = L.pic.displayHeight || L.pic.height;
       return fw && fh ? { sh: shown.region, kx: fw / vp.w, ky: fh / vp.h } : null; // (a pushed picture is the whole page or screen)
     }
+    // One part of the pushed picture onto a canvas. Safari (an iPhone) IGNORES the "only this part" numbers of drawImage for a
+    // video picture and squeezes the whole phone screen into the box, so what he saw was not where his finger went (owner
+    // 24 Dec 2026: "taps not accurate on robot check"). The whole picture is drawn instead, moved and sized so that the part
+    // fills the box, the rest cut off: right in every browser. Never call drawImage with L.pic any other way.
+    function drawPart(c, pic, sx, sy, sw, sh, dx, dy, dw, dh) {
+      if (typeof VideoFrame !== 'function' || !(pic instanceof VideoFrame)) { c.drawImage(pic, sx, sy, sw, sh, dx, dy, dw, dh); return; }
+      const a = dw / sw; const b = dh / sh;
+      c.save();
+      try { c.beginPath(); c.rect(dx, dy, dw, dh); c.clip(); c.drawImage(pic, dx - sx * a, dy - sy * b, pic.displayWidth * a, pic.displayHeight * b); } finally { c.restore(); }
+    }
     function requestDraw(fresh) {
       drawFresh = drawFresh || !!fresh;
       if (!drawRaf) drawRaf = requestAnimationFrame(() => { drawRaf = 0; const f2 = drawFresh; drawFresh = false; draw(f2); });
@@ -4078,8 +4089,8 @@
       try {
         // (a finger move between two pictures: only the box drawn over last time is put back)
         const dz = !whole && pred.W === W && pred.H === H ? pred.dirty : null;
-        if (dz) { const x = Math.max(0, dz.x), y = Math.max(0, dz.y), w = Math.min(W, dz.x + dz.w) - x, h = Math.min(H, dz.y + dz.h) - y; if (w > 0 && h > 0) ctx.drawImage(L.pic, sh.x * kx + (x * sh.w * kx) / W, sh.y * ky + (y * sh.h * ky) / H, (w * sh.w * kx) / W, (h * sh.h * ky) / H, x, y, w, h); }
-        else if (whole) ctx.drawImage(L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
+        if (dz) { const x = Math.max(0, dz.x), y = Math.max(0, dz.y), w = Math.min(W, dz.x + dz.w) - x, h = Math.min(H, dz.y + dz.h) - y; if (w > 0 && h > 0) drawPart(ctx, L.pic, sh.x * kx + (x * sh.w * kx) / W, sh.y * ky + (y * sh.h * ky) / H, (w * sh.w * kx) / W, (h * sh.h * ky) / H, x, y, w, h); }
+        else if (whole) drawPart(ctx, L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
         if (pred) pred.dirty = null;
       } catch { return; }
       if (pred && pred.D) { if (pred.W !== W || pred.H !== H) dropPred(); else { try { drawAhead(L, sh, kx, ky, W, H); } catch { dropPred(); } } }
@@ -4102,7 +4113,7 @@
     const timeLine = (L) => { if (L.ws.readyState === 1) try { L.ws.send(JSON.stringify({ t: 'p', n: performance.now() })); } catch {} };
     const grayOf = (L, sh, kx, ky, aw, ah) => {
       if (acv.width !== aw || acv.height !== ah) { acv.width = aw; acv.height = ah; }
-      actx.drawImage(L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, aw, ah);
+      drawPart(actx, L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, aw, ah);
       return PR.toGray(actx.getImageData(0, 0, aw, ah).data, new Uint8Array(aw * ah));
     };
     // (an iPhone holds on to a canvas's memory until its size is cut to nothing)
@@ -4116,7 +4127,7 @@
       let aw = Math.max(64, Math.min(320, Math.round(canvas.width / 2))); let ah = Math.round((aw * sh.h) / sh.w); if (ah > 420) { aw = Math.round((aw * 420) / ah); ah = 420; }
       const ka = aw / sh.w; const W = canvas.width, H = canvas.height;
       const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-      const ref = mk(W, H); ref.getContext('2d', { alpha: false }).drawImage(L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
+      const ref = mk(W, H); drawPart(ref.getContext('2d', { alpha: false }), L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
       pred = { D: PR.start(grayOf(L, sh, kx, ky, aw, ah), aw, ah, (p.x - sh.x) * ka, (p.y - sh.y) * ka, t, { L: lagOf(L.kind) }), aw, ah, ka, W, H, sh: { ...sh }, ref, mask: mk(aw, ah), layer: mk(W, H), maskVer: -1, kind: L.kind, t0: t, late: 0, lateN: 0, cost: 0, looks: 0, look: null, lookedAt: 0, ft: t, yuv: L.kind === 'h264' ? null : false };
       drawnAhead = 0;
       return true;
@@ -4195,12 +4206,12 @@
         if (!gray) { if (L.pic !== pic && p.yuv) { p.look = null; return; } gray = grayOf(L, g.sh, g.kx, g.ky, p.aw, p.ah); }
         PR.frame(D, gray, ft); keepLag(D, p.kind);
         if (p.told && D.ok) { const n = shownMove(D, ft - SEEN); if (n) { D.ft = n + SEEN; if (p.ft === ft) p.ft = D.ft; } }
-        if (D.lostRun >= 4 && D.seeds < 5 && !D.flat && L.pic === pic) { PR.reseed(D, gray, ft); p.ref.getContext('2d', { alpha: false }).drawImage(L.pic, g.sh.x * g.kx, g.sh.y * g.ky, g.sh.w * g.kx, g.sh.h * g.ky, 0, 0, p.W, p.H); p.maskVer = -1; }
+        if (D.lostRun >= 4 && D.seeds < 5 && !D.flat && L.pic === pic) { PR.reseed(D, gray, ft); drawPart(p.ref.getContext('2d', { alpha: false }), L.pic, g.sh.x * g.kx, g.sh.y * g.ky, g.sh.w * g.kx, g.sh.h * g.ky, 0, 0, p.W, p.H); p.maskVer = -1; }
       } catch { if (pred === p) dropPred(); return; }
       // What is UNDER the thing at its starting place shows once it has moved clear: kept, so near the start it is not drawn twice
       const B = p.box; if (B && D.ok && L.pic === pic) {
         const k = p.W / p.aw; const x = Math.max(0, B.x - 3), y = Math.max(0, B.y - 3), w = Math.min(p.W - x, B.w + 6), h = Math.min(p.H - y, B.h + 6);
-        if (Math.abs(D.d[0]) * k > B.w + 6 || Math.abs(D.d[1]) * k > B.h + 6) { p.ref.getContext('2d', { alpha: false }).drawImage(L.pic, g.sh.x * g.kx + (x * g.sh.w * g.kx) / p.W, g.sh.y * g.ky + (y * g.sh.h * g.ky) / p.H, (w * g.sh.w * g.kx) / p.W, (h * g.sh.h * g.ky) / p.H, x, y, w, h); p.under = { x, y, r: x + w, b: y + h, seeds: D.seeds }; }
+        if (Math.abs(D.d[0]) * k > B.w + 6 || Math.abs(D.d[1]) * k > B.h + 6) { drawPart(p.ref.getContext('2d', { alpha: false }), L.pic, g.sh.x * g.kx + (x * g.sh.w * g.kx) / p.W, g.sh.y * g.ky + (y * g.sh.h * g.ky) / p.H, (w * g.sh.w * g.kx) / p.W, (h * g.sh.h * g.ky) / p.H, x, y, w, h); p.under = { x, y, r: x + w, b: y + h, seeds: D.seeds }; }
       }
       p.look = null; p.lookedAt = performance.now(); p.cost += p.lookedAt - c0; p.looks++;
     }
@@ -4232,7 +4243,7 @@
       // 2. the thing itself, as the real picture shows it, moved on by his finger travel since
       const px = (sh.w * kx) / W, py = (sh.h * ky) / H;
       lc.globalCompositeOperation = 'source-over'; lc.clearRect(0, 0, B.w, B.h); lc.drawImage(pred.mask, 0, 0, B.w, B.h);
-      lc.globalCompositeOperation = 'source-in'; lc.drawImage(L.pic, sh.x * kx + X * px, sh.y * ky + Y * py, B.w * px, B.h * py, 0, 0, B.w, B.h);
+      lc.globalCompositeOperation = 'source-in'; drawPart(lc, L.pic, sh.x * kx + X * px, sh.y * ky + Y * py, B.w * px, B.h * py, 0, 0, B.w, B.h);
       ctx.drawImage(pred.layer, X + sx, Y + sy);
       const m = 2, ax = Math.floor(Math.min(X, X + sx)) - m, ay = Math.floor(Math.min(Y, Y + sy)) - m;
       pred.dirty = { x: ax, y: ay, w: Math.ceil(Math.max(X, X + sx) + B.w) + m - ax, h: Math.ceil(Math.max(Y, Y + sy) + B.h) + m - ay };
@@ -4478,7 +4489,7 @@
     function endPinch() {
       const P = pinch; pinch = null; if (!P || !P.p0 || !vp) return;
       const S = stageBox(); const k = P.k * P.s;
-      want = fit({ x: P.p0.x - (P.m.x - S.l) / k, y: P.p0.y - (P.m.y - S.t) / k, w: S.w / k, h: S.h / k }); askedAt = 0;
+      ownPart = true; want = fit({ x: P.p0.x - (P.m.x - S.l) / k, y: P.p0.y - (P.m.y - S.t) / k, w: S.w / k, h: S.h / k }); askedAt = 0;
     }
     stage.addEventListener('touchstart', (e) => {
       e.preventDefault();
@@ -4540,8 +4551,8 @@
       const b = e.target.closest('[data-act]'); if (!b) return;
       const act = b.dataset.act;
       if (act === 'back') back('#/');
-      else if (act === 'zbox') { if (!vp) return; if (!box) toast('Couldn\'t find the check on the page; here is the whole tab.'); want = fit(box || { x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; }
-      else if (act === 'zall') { if (vp) { want = fit({ x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; } }
+      else if (act === 'zbox') { if (!vp) return; if (!box) toast('Couldn\'t find the check on the page; here is the whole tab.'); ownPart = true; want = fit(box || { x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; }
+      else if (act === 'zall') { if (vp) { ownPart = true; want = fit({ x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; } }
       else if (act === 'kbd') { typeRow.hidden = !typeRow.hidden; b.setAttribute('aria-pressed', String(!typeRow.hidden)); if (!typeRow.hidden) tin.focus(); }
       else if (act === 'tsend') typeIt();
       else if (act === 'kenter' || act === 'kback') { try { await send('/key', { key: act === 'kenter' ? 'Enter' : 'Backspace' }); } catch (err) { toast(err.message, 'err'); } }
@@ -4561,7 +4572,7 @@
       el,
       mounted() {
         const unbars = watchBars(el);
-        const ro = window.ResizeObserver ? new ResizeObserver(() => { place(); if (!canvas.hidden) requestDraw(true); }) : null; if (ro) ro.observe(stage);
+        const ro = window.ResizeObserver ? new ResizeObserver(() => { if (!ownPart && !finger && vp) { want = fit(box || { x: 0, y: 0, w: vp.w, h: vp.h }); askedAt = 0; } place(); if (!canvas.hidden) requestDraw(true); }) : null; if (ro) ro.observe(stage);
         document.addEventListener('visibilitychange', onShown);
         unwatch = () => { unbars(); if (ro) ro.disconnect(); document.removeEventListener('visibilitychange', onShown); };
         api('GET', base).then((m) => { meta = m; paintMeta(); onStatus(m); }).catch((e) => { if (e.status === 404) onStatus({ status: 'gone' }); });
