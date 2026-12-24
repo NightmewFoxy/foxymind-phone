@@ -1,14 +1,14 @@
 // FoxyMind Phone service worker: keeps the app shell for offline starts, shows push notifications,
 // and opens the right session when one is tapped. The Mac's API (another origin) is never touched.
-const VERSION = 'fm-phone-v54';
+const VERSION = 'fm-phone-v55';
 const SHELL = [
   './',
   './index.html',
-  './app.css?v=54',
-  './answerlist.js?v=54',
-  './app.js?v=54',
-  './md.js?v=54',
-  './puzzle-predict.js?v=54',
+  './app.css?v=55',
+  './answerlist.js?v=55',
+  './app.js?v=55',
+  './md.js?v=55',
+  './puzzle-predict.js?v=55',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
@@ -19,8 +19,16 @@ const SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    // one missing file must not stop the install
-    await Promise.all(SHELL.map((u) => cache.add(new Request(u, { cache: 'reload' })).catch(() => {})));
+    try {
+      // The page and its files must all be in (and the page must be this version's: GitHub can hand out the last one for a
+      // minute), else this copy is thrown away, the old one keeps working and the browser tries again.
+      await Promise.all(SHELL.map(async (u) => {
+        const res = await fetch(new Request(u, { cache: 'reload' }));
+        if (!res.ok) { if (/\.(png|webmanifest)$/.test(u)) return; throw new Error(`${u} ${res.status}`); }
+        if (/^\.\/(index\.html)?$/.test(u) && !(await res.clone().text()).includes(`app.js?v=${VERSION.replace('fm-phone-v', '')}"`)) throw new Error('an older page');
+        await cache.put(u, res);
+      }));
+    } catch (e) { await caches.delete(VERSION); throw e; }
     await self.skipWaiting();
   })());
 });
@@ -33,24 +41,26 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-// Network first (revalidated, so an update lands on the next open), the cache when offline.
+// The phone's own copy first (owner 24 Dec 2026: "it took 10 seconds to load": every open waited for GitHub on a black
+// screen). A new version comes in as a new sw.js, in the background; app.js checkVersion() then shows it.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // the Mac's API, ntfy: straight to the network
   if (url.pathname.includes('/phone/api/')) return; // (the dev mock serves both from one origin)
+  const rel = url.href.startsWith(self.registration.scope) ? url.pathname.slice(new URL(self.registration.scope).pathname.length) : null;
+  if (rel === null || rel === 'version.json' || rel.startsWith('mum/')) return; // (always the newest; mum/ is its own page)
+  const page = req.mode === 'navigate' && (rel === '' || rel === 'index.html');
   event.respondWith((async () => {
     const cache = await caches.open(VERSION);
+    const hit = await cache.match(page ? './index.html' : req);
+    if (hit) return hit;
     try {
-      const res = await fetch(req, { cache: 'no-cache' });
-      if (res && res.ok && res.type === 'basic') cache.put(req.mode === 'navigate' ? './index.html' : req, res.clone()).catch(() => {});
-      return res;
+      return await fetch(req, { cache: 'no-cache' });
     } catch (e) {
-      const hit = req.mode === 'navigate'
-        ? (await cache.match('./index.html')) || (await cache.match('./'))
-        : await cache.match(req, { ignoreSearch: false }) || await cache.match(req, { ignoreSearch: true });
-      if (hit) return hit;
+      const old = await cache.match(req, { ignoreSearch: true });
+      if (old) return old;
       throw e;
     }
   })());

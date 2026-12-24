@@ -5,7 +5,9 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '53';
+  // (read off this file's own ?v=, so it can never disagree with version.json: v54 said '53' here and the app
+  // reloaded itself on every return, owner 24 Dec 2026)
+  const APP_VERSION = ((document.currentScript && document.currentScript.src.match(/[?&]v=(\d+)/)) || [])[1] || '';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -649,9 +651,18 @@
     conn.state = s;
     paintConn();
   }
+  // One missed answer right after opening the app (iOS drops the old connections) is put right within a second or two:
+  // "Reconnecting…" shows only when nothing has answered for TROUBLE_MS (owner 24 Dec 2026).
+  const TROUBLE_MS = 2500;
+  let troubleT = null;
+  function setTrouble() {
+    if (troubleT || conn.state === 'offline' || conn.state === 'reconnecting') return;
+    troubleT = setTimeout(() => { troubleT = null; if (!document.hidden && conn.state !== 'offline') setConn('reconnecting'); }, TROUBLE_MS);
+  }
   function markOk() {
     const now = Date.now();
     if (!store.lastSeen || now - store.lastSeen > 20000) { store.lastSeen = now; save(); } else store.lastSeen = now;
+    if (troubleT) { clearTimeout(troubleT); troubleT = null; }
     setConn('online');
   }
   function connPill() {
@@ -692,9 +703,14 @@
     if (store.devBase) return store.devBase;
     if (!store.topic) throw new Error('This phone isn\'t paired');
     conn.lastDiscover = Date.now();
-    const r = await fetch(`${ntfyBase()}/${encodeURIComponent(store.topic)}/json?poll=1&since=24h`, { cache: 'no-store' });
-    if (!r.ok) throw new Error('Couldn\'t look up the Mac\'s address');
-    const txt = await r.text();
+    const ctl = window.AbortController ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 6000) : null; // (a lookup that hangs held everything up)
+    let txt;
+    try {
+      const r = await fetch(`${ntfyBase()}/${encodeURIComponent(store.topic)}/json?poll=1&since=24h`, { cache: 'no-store', signal: ctl ? ctl.signal : undefined });
+      if (!r.ok) throw new Error('Couldn\'t look up the Mac\'s address');
+      txt = await r.text();
+    } catch (e) { throw new Error('Couldn\'t look up the Mac\'s address'); } finally { if (timer) clearTimeout(timer); }
     const found = {}; // the newest address of each computer: the Mac's "url: …", Windows' "win: …"
     for (const line of txt.split('\n')) {
       if (!line.trim()) continue;
@@ -744,9 +760,20 @@
     if (picking) return picking;
     if (conn.pickedAt && Date.now() - conn.pickedAt < 4000) return Promise.resolve(conn.picked ? baseOf(conn.picked) : null);
     picking = (async () => {
-      if (store.topic && Date.now() - conn.lastDiscover > 15000) { try { await rediscover(); } catch (e) { /* the addresses we have */ } }
-      const [mac, pc] = await Promise.all([ping(baseOf('mac')), ping(baseOf('pc'))]);
+      // The addresses we have are asked at once, while ntfy is looked up beside them; the Mac's yes ends the wait
+      // (it used to be: ntfy first, then both computers' answers, so a sleeping Windows held the Mac up for 6 s).
+      const oldMac = baseOf('mac'); const oldPc = baseOf('pc');
+      const lookup = store.topic && Date.now() - conn.lastDiscover > 15000 ? rediscover().catch(() => null) : Promise.resolve(null);
+      let pcP = ping(oldPc);
+      let mac = await ping(oldMac);
+      if (!mac) {
+        await lookup; // (the tunnel may have moved)
+        if (baseOf('pc') !== oldPc) pcP = ping(baseOf('pc'));
+        if (baseOf('mac') !== oldMac) mac = await ping(baseOf('mac'));
+      }
+      const pc = mac ? undefined : await pcP;
       conn.reach = { mac, pc };
+      if (mac) pcP.then((v) => { if (conn.reach) conn.reach.pc = v; });
       conn.picked = mac ? 'mac' : pc ? 'pc' : null;
       conn.pickedAt = Date.now();
       if (conn.picked) setRoute(conn.picked);
@@ -764,17 +791,28 @@
   class ApiError extends Error {
     constructor(msg, status, offline) { super(msg); this.status = status; this.offline = !!offline; }
   }
+  // Reads on their way. Coming back to the app after 5 s or more, the connections they wait on are usually dead: they are
+  // asked again at once instead of running into their time limit.
+  const reads = new Set();
+  let hidAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hidAt = Date.now(); return; }
+    if (hidAt && Date.now() - hidAt > 5000) reads.forEach((r) => { r.again = true; r.ctl.abort(); });
+    hidAt = 0;
+  });
   const BAD_GATEWAY = [502, 503, 504, 520, 521, 522, 523, 524, 530];
 
   async function api(method, path, body, opts = {}) {
     const auth = opts.auth !== false;
     let base = opts.base || currentBase(); // (opts.base: this computer only, e.g. the one holding a mic recording)
     if (!base) {
-      setConn('reconnecting');
+      setTrouble();
       try { base = await rediscover(); } catch (e) { setConn('offline'); throw new ApiError(e.message || 'Can\'t find your computers', 0, true); }
     }
+    let woke = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       let res = null;
+      let read = null;
       let data = null;
       let bad = false;
       let late = false; // it ran out of time: the computer may have got it all the same
@@ -784,7 +822,8 @@
         else if (body !== undefined) headers['Content-Type'] = 'application/json';
         if (auth && store.token) headers.Authorization = `Bearer ${store.token}`;
         const ctl = window.AbortController ? new AbortController() : null;
-        const timer = ctl ? setTimeout(() => { late = true; ctl.abort(); }, opts.timeout || 15000) : null;
+        const timer = ctl ? setTimeout(() => { late = true; ctl.abort(); }, (attempt === 0 && opts.first) || opts.timeout || 15000) : null;
+        if (ctl && method === 'GET' && !opts.blob) { read = { ctl, again: false }; reads.add(read); }
         res = await fetch(`${base}/phone/api${path}`, {
           method, headers, mode: 'cors', credentials: 'omit',
           body: opts.raw ? opts.raw : body !== undefined ? JSON.stringify(body) : undefined,
@@ -799,6 +838,8 @@
         // (Windows not knowing this phone is Windows not having heard from the Mac yet: only the Mac's word unpairs)
         if (res.status === 401 && auth && !store.devBase && base === baseOf('pc') && base !== baseOf('mac')) bad = true;
       } catch (e) { bad = true; }
+      if (read) reads.delete(read);
+      if (bad && read && read.again && !woke) { woke = true; attempt--; continue; }
 
       if (!bad) {
         if (res.status === 401 && auth) { onRevoked(); throw new ApiError('This phone was unpaired', 401); }
@@ -808,7 +849,7 @@
         return data;
       }
       if (attempt > 0) break;
-      setConn('reconnecting');
+      setTrouble();
       if (store.devBase || opts.base) { if (opts.base && method !== 'GET' && late) break; await sleep(400); continue; }
       // the tunnel may have moved, or this computer is offline and the other one isn't: the current addresses from
       // ntfy, then whichever of the two answers (the Mac first)
@@ -868,7 +909,7 @@
   const subs = new Set();
   let sessionsLoop = null;
   async function fetchSessions() {
-    const r = await api('GET', '/sessions');
+    const r = await api('GET', '/sessions', undefined, { first: 5000 }); // (a dead connection is given up on after 5 s, not 15)
     data.sessions = Array.isArray(r.sessions) ? r.sessions : [];
     data.counts = r.counts || { blue: 0, orange: 0, half: 0 };
     data.at = Date.now();
@@ -4609,13 +4650,21 @@
     if (Date.now() - verAt < 60000) return; verAt = Date.now();
     try {
       const v = await (await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' })).json();
-      if (!v || !v.v || String(v.v) === APP_VERSION) return;
+      if (!v || !v.v || !APP_VERSION || !(Number(v.v) > Number(APP_VERSION))) return;
+      // The app opens from the phone's own copy (sw.js), so the new copy has to be complete before a reload shows it
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration().catch(() => null);
+      if (reg && window.caches) {
+        await reg.update().catch(() => {});
+        for (let i = 0; i < 60 && !(reg.active && !reg.installing && !reg.waiting && await caches.has(`fm-phone-v${v.v}`)); i++) await sleep(500);
+        if (reg.installing || !(await caches.has(`fm-phone-v${v.v}`))) return; // (slow line: the next look)
+      }
       const busy = [...document.querySelectorAll('textarea, input[type=text]')].some((x) => x.value && x.value.trim()) || document.querySelector('.micbtn.on, .shot.up');
       if (busy) return;
-      try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* fine */ }
+      try { if (sessionStorage.getItem('fmReloadedFor') === String(v.v)) return; sessionStorage.setItem('fmReloadedFor', String(v.v)); } catch (e) { return; } // (once per version, never a loop)
       location.reload();
     } catch (e) { /* offline: next time */ }
   }
+  setTimeout(checkVersion, 1500);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
   setInterval(() => { if (document.visibilityState === 'visible') checkVersion(); }, 15 * 60000);
 
