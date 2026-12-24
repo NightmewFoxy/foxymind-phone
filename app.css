@@ -138,7 +138,7 @@ button.glabel.open svg { transform: rotate(90deg); }
 .list > * + *::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); }
 
 .srow { display: flex; align-items: center; gap: 13px; min-height: 64px; padding: 10px 14px 10px 18px; transition: background-color .15s; }
-.srow, .ttl { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* (held = rename, not the link preview or a text selection) */
+.srow, .frow, .ttl { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* (held = rename, not the link preview or a text selection) */
 .srow:active, .frow:active, .crow:active, button.lrow:active, .act:active, .note-row:active, .uhead:active { background: var(--bg-2); }
 .list > .srow + .srow::before { left: 43px; }
 .smain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

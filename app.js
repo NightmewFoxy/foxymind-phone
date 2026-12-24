@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '51';
+  const APP_VERSION = '52';
   const CLAUDE_ONLY = true; // (owner 20 Nov 2026: only Claude is used; Codex/Grok hidden, not deleted)
   const LS = 'foxyPhone';
   const BREATH = 2400; // ms, the desktop's glow breath
@@ -525,8 +525,8 @@
     return sh;
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && curSheet) curSheet.close(); });
-  // ---------- rename: from the ⋯ sheet, or by holding a session's name (owner 23 Dec 2026) ----------
-  function renameForm(sh, sid, was, saved, backBtn) {
+  // ---------- rename: from the ⋯ sheet, or by holding a session's name (owner 23 Dec 2026) or a folder's (24 Dec) ----------
+  function renameForm(sh, sid, was, saved, backBtn, kind = 'sessions') {
     sh.set('Rename', `<form class="rename"><input class="rin" type="text" maxlength="120" value="${esc(was)}" aria-label="New name" enterkeyhint="done" autocomplete="off"><button type="submit" class="btn primary">Save</button></form>`, '', backBtn);
     const f = $('form', sh.body); const inp = $('.rin', sh.body); let busy = false;
     const pick = () => { if (!inp.isConnected) return; inp.focus(); inp.select(); };
@@ -536,7 +536,7 @@
       const title = inp.value.trim(); if (!title) { inp.focus(); return; }
       busy = true; f.classList.add('busy');
       try {
-        await api('POST', `/sessions/${sid}/rename`, { title });
+        await api('POST', `/${kind}/${sid}/rename`, { title });
         saved(title); sh.close(); toast('Renamed'); if (sessionsLoop) sessionsLoop.kick();
       } catch (err) { toast(err.offline ? 'Can\'t reach your computers' : err.message, 'err'); }
       busy = false; f.classList.remove('busy');
@@ -545,10 +545,11 @@
   }
   // Hold `sel` inside root for half a second without moving: find(el) → { id, title }, then the rename sheet. The release is
   // swallowed (it would open the session), and puts the keyboard up: iOS gives it only from a finger's own event.
-  function holdRename(root, sel, find, saved) {
+  function holdRename(root, sel, find, saved, kind = 'sessions') {
+    const feat = kind === 'folders' ? 'renamefolder' : 'rename';
     root.addEventListener('contextmenu', (e) => { if (e.target.closest(sel)) e.preventDefault(); });
     root.addEventListener('touchstart', (e) => {
-      const el = e.target.closest(sel); if (!el || e.touches.length !== 1 || curSheet || !has('rename')) return;
+      const el = e.target.closest(sel); if (!el || e.touches.length !== 1 || curSheet || !has(feat)) return;
       const t = e.target; const x = e.touches[0].clientX; const y = e.touches[0].clientY; let pick = null;
       const move = (m) => { if (pick) m.stopPropagation(); /* (not a swipe back any more) */ else if (Math.hypot(m.touches[0].clientX - x, m.touches[0].clientY - y) > 9) off(); };
       const end = (m) => { off(); if (pick) { if (m.cancelable) m.preventDefault(); pick(); } };
@@ -556,7 +557,7 @@
       const tm = setTimeout(() => {
         const s = find(el); if (!s || curSheet) { off(); return; }
         const sh = sheet({ title: 'Rename', html: '' });
-        pick = renameForm(sh, encodeURIComponent(s.id), s.title || '', (title) => saved(s, title));
+        pick = renameForm(sh, encodeURIComponent(s.id), s.title || '', (title) => saved(s, title), undefined, kind);
       }, 500);
       // (on the touched element itself: a redraw may take the row away, and its touch events with it)
       t.addEventListener('touchmove', move, { passive: true }); t.addEventListener('touchend', end); t.addEventListener('touchcancel', off);
@@ -3233,6 +3234,9 @@
   // ======================================================================================
   // Folders
   // ======================================================================================
+  // Hold a folder's name: Rename (owner 24 Dec 2026), in the list and on the folder's own page. Mum's keeps its name (f.fixed).
+  const heldFolder = (id) => { const f = (data.folders || []).find((x) => x.id === id); return f && !f.fixed ? { id: f.id, title: f.name } : null; };
+  const folderNamed = (id, name) => { const f = (data.folders || []).find((x) => x.id === id); if (!f) return; for (const s of data.sessions || []) if (s.folder === f.name) s.folder = name; f.name = name; };
   function FoldersView() {
     const el = screenEl('folders', `
       <header class="topbar">
@@ -3247,7 +3251,7 @@
     function render() {
       if (!data.folders) { body.innerHTML = '<div class="glabel">&nbsp;</div><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>'; return; }
       if (!data.folders.length) { body.innerHTML = `<div class="empty"><b>No folders yet</b>Folders you use in FoxyMind show up here.${has('newfolder') ? '<button class="btn secondary" data-act="newfolder">New folder</button>' : ''}</div>`; return; }
-      const row = (f) => `<a class="frow" href="#/f/${encodeURIComponent(f.id)}">
+      const row = (f) => `<a class="frow" data-id="${esc(f.id)}" href="#/f/${encodeURIComponent(f.id)}">
         <span class="ficon">${I.folder}</span>
         <span class="smain"><span class="stitle">${esc(f.name)}</span><span class="ssub"><span class="mtag ${f.machine === 'pc' ? 'pc' : ''}">${esc(f.machineName || (f.machine === 'pc' ? 'Windows' : 'Mac'))}</span><span class="fo">${f.sessions ? `${f.sessions} session${f.sessions === 1 ? '' : 's'}` : 'No open sessions'}</span></span></span>
         <span class="cnts">${f.blue ? `<span class="cnt blue"><i></i>${f.blue}</span>` : ''}${f.orange ? `<span class="cnt orange"><i></i>${f.orange}</span>` : ''}</span>${I.chev}</a>`;
@@ -3288,6 +3292,7 @@
       });
     }
     body.addEventListener('click', (e) => { const a = e.target.closest('a.frow'); if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); } });
+    holdRename(body, 'a.frow', (a) => heldFolder(a.dataset.id), (s, name) => { folderNamed(s.id, name); render(); if (fl) fl.kick(); }, 'folders');
     el.addEventListener('click', (e) => { if (e.target.closest('[data-act="newfolder"]')) newFolder(); });
     return {
       el,
@@ -3342,6 +3347,7 @@
       chatsEl.innerHTML = `<div class="glabel">Resume a chat <span class="n">· ${list.length}</span></div>${missing}<div class="list">${list.map(row).join('')}</div>`;
     }
 
+    holdRename($('.navrow', el), '.ttl', () => heldFolder(fid), (s, name) => { folderNamed(s.id, name); $('.t1', el).textContent = name; }, 'folders');
     async function load() {
       try {
         if (!data.folders) { const fr = await api('GET', '/folders'); data.folders = fr.folders || []; }
