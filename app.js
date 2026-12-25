@@ -3319,8 +3319,8 @@
         for (let x = up; x; x = x.parent && byId.get(x.parent)) { if (seen.has(x.id)) { up = null; break; } seen.add(x.id); }
         if (up) { if (!kids.has(up.id)) kids.set(up.id, []); kids.get(up.id).push(f); } else tops.push(f);
       }
-      const live = (f) => !!f.open || (kids.get(f.id) || []).some(live);
-      const order = (l) => [...l.filter(live), ...l.filter((f) => !live(f))]; // (the server's order inside each half)
+      const live = (f) => !!f.open || (kids.get(f.id) || []).some(live); const fixed = (f) => !f.parent && (f.pinned || f.rank); // (Life, then by importance: idle or not)
+      const order = (l) => [...l.filter(fixed), ...l.filter((f) => !fixed(f) && live(f)), ...l.filter((f) => !fixed(f) && !live(f))]; // (the server's order inside each half)
       const tree = (f, d) => {
         const l = order(kids.get(f.id) || []); const idle = l.filter((k) => !live(k)).length; const open = !(store.subShut || {})[f.id];
         return row(f, d, idle, open) + l.filter((k) => open || live(k)).map((k) => tree(k, d + 1)).join('');
