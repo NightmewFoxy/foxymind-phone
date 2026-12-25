@@ -331,16 +331,19 @@
   const MODEL_LABEL = { opus: 'Opus 5.6', sonnet: 'Sonnet 5.6', haiku: 'Haiku', fable: 'Fable 5.2' };
   // (the computer names the versions its picker takes: always the newest, lib/modellatest.js; the ones above are for an older computer)
   const takeModels = (m) => { if (m && typeof m === 'object') for (const x of MODELS) if (typeof m[x[0]] === 'string' && m[x[0]].length < 24) x[1] = MODEL_LABEL[x[0]] = m[x[0]]; };
+  // An older version a chat can be switched to ("opus@4.6"; owner 25 Dec 2026), from the computer's hello. It has no xHigh.
+  let otherModels = [];
+  const takeOthers = (o) => { otherModels = Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => MODEL_LABEL[k] && /^\d{1,2}(\.\d{1,2})?$/.test(v)).map(([k, v]) => [`${k}@${v}`, MODEL_LABEL[k].replace(/[\d.]+$/, v)]).filter(([k, l]) => l !== MODEL_LABEL[k.split('@')[0]]); for (const [k, l] of otherModels) MODEL_LABEL[k] = l; };
   const EFFORT_LABEL = Object.fromEntries(EFFORTS);
   const NEW_CHAT = { model: 'opus', effort: 'medium' };
   // A locked phone (hello.lock, e.g. Opus 5.5 · Low only): its picker shows just that
   const lock = () => (data.hello && data.hello.lock) || null;
   const newChat = () => { const l = lock(); return l ? { model: l.model, effort: l.effort } : { ...NEW_CHAT }; };
   const modelLabel = (model, effort) => [MODEL_LABEL[model], EFFORT_LABEL[effort]].filter(Boolean).join(' · ');
-  function pickerHtml(model, effort) {
+  function pickerHtml(model, effort, others = []) {
     const row = (list, attr, cur) => `<div class="mrow">${list.map(([k, l]) => `<button type="button" data-${attr}="${k}" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
     const l = lock(); const only = (list, k) => (l ? list.filter(([x]) => x === l[k]) : list);
-    return `<div class="mpick"><div class="mlab">Model</div>${row(only(MODELS, 'model'), 'model', model)}<div class="mlab">Effort</div>${row(only(EFFORTS, 'effort'), 'effort', effort)}</div>`;
+    return `<div class="mpick"><div class="mlab">Model</div>${row(only([...MODELS, ...others], 'model'), 'model', model)}<div class="mlab">Effort</div>${row(only(EFFORTS, 'effort').filter(([k]) => k !== 'xhigh' || !/@/.test(model || '')), 'effort', effort)}</div>`;
   }
   const machineTag = (s) => `<span class="mtag ${s.machine === 'pc' ? 'pc' : ''}">${esc(s.machineName || (s.machine === 'pc' ? 'Windows' : 'Mac'))}</span>`;
 
@@ -587,7 +590,7 @@
   function setHello(h) {
     if (!h) return;
     data.hello = h;
-    takeModels(h.models);
+    takeModels(h.models); takeOthers(h.otherModels);
     if (h.computer) { if (routeNow() === 'mac') store.macName = h.computer; else store.pcName = h.computer; }
     store.features = Array.isArray(h.features) ? h.features : [];
     save();
@@ -2018,7 +2021,7 @@
     // (what was just picked shows at once; the sessions list says the same a moment later)
     function modelNow() {
       const fresh = mPicked && Date.now() - mPicked.at < 15000 ? mPicked : {};
-      return { model: fresh.model || (meta && meta.model) || null, effort: fresh.effort || (meta && meta.effort) || null };
+      return { model: fresh.model || (meta && meta.model && (meta.mver ? `${meta.model}@${meta.mver}` : meta.model)) || null, effort: fresh.effort || (meta && meta.effort) || null };
     }
     function paintModel() {
       const show = !!(meta && meta.claude && meta.color !== 'off');
@@ -2034,7 +2037,7 @@
       $('.ml', mchip).textContent = modelLabel(now.model, now.effort) || 'Model';
       mchip.setAttribute('aria-expanded', String(mOpen));
       const sig = mOpen ? `${now.model}|${now.effort}` : '';
-      if (sig !== mSig && !mBusy) { mSig = sig; mpanel.innerHTML = mOpen ? pickerHtml(now.model, now.effort) : ''; }
+      if (sig !== mSig && !mBusy) { mSig = sig; mpanel.innerHTML = mOpen ? pickerHtml(now.model, now.effort, otherModels) : ''; }
     }
     mbar.addEventListener('mousedown', (e) => e.preventDefault()); // (keeps the keyboard up)
     mpanel.addEventListener('mousedown', (e) => e.preventDefault());
