@@ -1425,7 +1425,7 @@
     return `${t(s.slice(0, i))}<mark>${esc(s.slice(i, i + l))}</mark>${t(s.slice(i + l))}`;
   }
   function hitRow(h, idx, withTitle) {
-    return `<button type="button" class="hrow" data-hit="${idx}"><span class="htop">${withTitle ? `<b>${esc(h.title || 'Untitled')}</b>` : ''}<span class="hwho ${h.k === 'u' ? 'u' : 'a'}">${h.k === 'u' ? 'You' : 'Claude'}</span><span class="hage">${esc(h.at ? age(h.at) : '')}</span></span><span class="hsnip">${snipHtml(h)}</span></button>`;
+    return `<button type="button" class="hrow" data-hit="${idx}"><span class="htop">${withTitle ? `<b>${esc(h.title || 'Untitled')}</b>` : ''}${h.closed ? '<span class="hclosed">closed</span>' : ''}<span class="hwho ${h.k === 'u' ? 'u' : 'a'}">${h.k === 'u' ? 'You' : 'Claude'}</span><span class="hage">${esc(h.at ? age(h.at) : '')}</span></span><span class="hsnip">${snipHtml(h)}</span></button>`;
   }
   // As-you-type search: one request at a time, 0.45 s after the last letter, answers kept 30 s
   function finder(path, paint) {
@@ -1478,10 +1478,15 @@
     const clearMaps = () => { rowMap.clear(); grpMap.clear(); };
     let unwatch = () => {};
     const fres = $('.fres', el); let fHits = []; let fQ = '';
-    const runFind = finder((q) => `/find?q=${encodeURIComponent(q)}`, (r, q) => {
+    // ("Closed", owner 25 Dec 2026: off until tapped; on = the chats that are closed are searched too, on every computer)
+    let fOld = false; let opening = false;
+    const paintFind = (r, q) => {
       fHits = r && r.hits ? r.hits : []; fQ = q;
-      fres.innerHTML = r ? `<div class="glabel">In chats${fHits.length ? ` <span class="n">· ${fHits.length}</span>` : ''}</div>${hitsHtml(r, q, true)}` : '';
-    });
+      fres.innerHTML = r ? `<div class="glabel">In chats${fHits.length ? ` <span class="n">· ${fHits.length}</span>` : ''}${has('findclosed') ? `<button type="button" class="fold${fOld ? ' on' : ''}" data-act="fclosed" aria-pressed="${fOld}">Closed</button>` : ''}</div>${hitsHtml(r, q, true)}` : '';
+    };
+    const findNow = finder((q) => `/find?q=${encodeURIComponent(q)}`, (r, q) => { if (!fOld) paintFind(r, q); });
+    const findOld = finder((q) => `/find?q=${encodeURIComponent(q)}&closed=1`, (r, q) => { if (fOld) paintFind(r, q); });
+    const runFind = (q) => { (fOld ? findNow : findOld)(''); (fOld ? findOld : findNow)(q); if (String(q || '').trim().length < 2) { fOld = false; paintFind(null, q); } };
     const paintSq = () => { sq.placeholder = has('find') ? 'Search sessions and chats' : 'Search sessions'; };
 
     const cvline = $('.cvline', el);
@@ -1566,6 +1571,7 @@
       if (!b) return;
       const act = b.dataset.act;
       if (act === 'sclear') { sq.value = ''; query = ''; b.hidden = true; render(); runFind(''); sq.focus(); }
+      else if (act === 'fclosed') { fOld = !fOld; runFind(query); }
       else if (act === 'bell') openBell();
       else if (act === 'answers') openAnswers();
       else if (act === 'smore') openSessionsMore();
@@ -1581,6 +1587,12 @@
     holdRename(groupsEl, 'a.srow', (a) => (data.sessions || []).find((x) => x.id === a.dataset.id), (s, title) => { const now = (data.sessions || []).find((x) => x.id === s.id); if (now) now.title = title; render(); });
     fres.addEventListener('click', (e) => {
       const b = e.target.closest('.hrow'); const h = b && fHits[Number(b.dataset.hit)]; if (!h) return;
+      if (h.closed && !h.id) { // (opened again first, as Resume does)
+        if (opening) return; opening = true; b.style.opacity = '.55'; const q = fQ;
+        api('POST', '/find/open', { ...h.closed, title: h.title }, { timeout: 70000 }).then((r) => { for (const x of fHits) if (x.closed && x.closed.sid === h.closed.sid) x.id = r.sessionId; h.id = r.sessionId; if (!el.isConnected) return; findGo = { ...h, q }; go(`#/s/${encodeURIComponent(h.id)}`, 'push'); },
+          (err) => toast(err.offline ? 'Can\'t reach your computers' : `Couldn't open it: ${err.message}`, 'err')).finally(() => { opening = false; b.style.opacity = ''; });
+        return;
+      }
       findGo = { ...h, q: fQ }; go(`#/s/${encodeURIComponent(h.id)}`, 'push');
     });
     cvline.addEventListener('click', (e) => { const a = e.target.closest('a.cvbar'); if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); } });
@@ -2267,7 +2279,8 @@
       chat.loaded = true;
       if (!chat.claude && !(meta && (meta.claude || meta.chat))) { seg.hidden = true; setTab('screen'); return; }
       renderChat(); paintSugg();
-      if (findGo && findGo.id === id) { const g = findGo; findGo = null; jumpTo(g); }
+      if (findGo && findGo.id === id && (chat.messages.length || !findGo.closed)) { // (a chat just opened again: once its messages are in)
+        const g = findGo; findGo = null; jumpTo(g); }
     }
     // ----- find: the word marked in the Chat, else the message shown on its own (older than the Chat holds) -----
     const textOf = (m) => (m.role === 'user' ? m.text || '' : (m.parts || []).filter((p) => p && p.type === 'text').map((p) => p.text).join('\n'));
