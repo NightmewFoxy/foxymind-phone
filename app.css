@@ -856,3 +856,9 @@ mark.fhit.cur { background: var(--accent); color: var(--accent-ink); box-shadow:
 .an-f:hover, .an-r:hover { background: var(--bg-4); color: var(--text-2); }
 .an-r b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--text-2); }
 .an-r span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- sub-folders: a drop-down of their folder (owner 25 Dec 2026) ---------- */
+.frow.sub { padding-left: calc(16px + 22px * var(--d, 1)); min-height: 54px; }
+.frow .subfold { flex: none; width: 44px; height: 44px; margin: -8px -14px -8px -8px; padding: 0; border: 0; background: none; display: grid; place-items: center; color: inherit; }
+.frow .subfold .chev { width: 10px; height: 16px; color: var(--text-2); transition: transform .2s var(--ease); }
+.frow .subfold.open .chev { transform: rotate(90deg); }
