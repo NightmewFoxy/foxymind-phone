@@ -17,6 +17,19 @@
   const MIC_QUIET_MS = 300; // (… but stops once this much quiet has come in after the tap: the last word is in)
   const MIC_PAD_MS = 300; // (silence added after the last word, so Grok hears the sentence end)
   const MIC_PREROLL_MS = 300; // (a mic still open from the last recording keeps this much from just before the tap)
+  // "send 23" said last = stop the mic and send (owner 25 Dec 2026, driving: "not require me to tap sending"). Only as the
+  // last words, and live only after SAY_MS without another word: "so I would say send 23 and when…" goes on. The same rule
+  // is in tools/grok-mic/main.swift (saidSend) for F5. "sent/cent/sand 23" (misheard) counts only as its own sentence.
+  const SAY_MS = 1000;
+  const SAY_NUM = '(?:23|20[\\s-]?3|twenty[\\s-]*three)';
+  const SAY_END = new RegExp(`(?:(?:^|[^\\p{L}\\p{N}])send|(?:^|[.!?…]\\s*)(?:sent|cent|sand))[\\s,.-]*${SAY_NUM}[\\s.,!?…]*$`, 'iu');
+  const SAY_ANY = new RegExp(`(?:^|[^\\p{L}\\p{N}])send[\\s,.-]*${SAY_NUM}(?![\\p{L}\\p{N}])`, 'iu');
+  function saidSend(t) { // → { go, text without the words }
+    const s = String(t || '').trim(); const m = s.match(SAY_END);
+    if (!m) return { go: false, text: s };
+    const keep = /^[.!?…]/.test(m[0]) ? m[0][0] : ''; // (the full stop before it belongs to the message)
+    return { go: true, text: (s.slice(0, m.index) + keep).replace(/[\s,;:-]+$/, '') };
+  }
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const appEl = document.getElementById('app');
@@ -2782,7 +2795,7 @@
     // into the box where the cursor is (not sent), like F5. The sound goes to the Mac in pieces while you speak. -----
     const micBtn = $('.micbtn', el); const micline = $('.micline', el); const mtext = $('.mtext', el);
     let rec = null; // { id, base, started, queue, all, heard, live, lost, sending, tick, tail }
-    let micWriting = null; // (a stop still writing the words down: Send waits for it, so the whole sentence goes)
+    let sendWaits = 0; let micWriting = null; // (a stop still writing the words down: Send waits for it, so the whole sentence goes)
     // Never lose the words (owner 11 Oct 2026 on the Tesla: "tap the mic, speak, tap again, nothing comes out"):
     // a recording lives on the computer it started on, so every piece and the stop go to THAT computer (the app
     // moves between the Mac and Windows when one stops answering; the other one said "That recording has ended").
@@ -2807,7 +2820,7 @@
         if (!r.queue.length || !r.id) return;
         const seq = r.seq++; const pcm = joinPcm(r.queue.splice(0));
         const x = await api('POST', `/mic/${r.id}/audio?seq=${seq}`, undefined, { raw: new Blob([pcm.buffer]), timeout: 20000, base: r.base });
-        if (rec === r && x && x.text && seq >= (r.shown || 0)) { r.shown = seq; r.heard = x.text; mtext.textContent = x.text; }
+        if (rec === r && x && x.text && seq >= (r.shown || 0)) { r.shown = seq; r.heard = x.text; mtext.textContent = x.text; saySend(r); }
         return;
       }
       if (r.sending) return; r.sending = true;
@@ -2815,10 +2828,18 @@
         while (r.queue.length && r.id) {
           const pcm = joinPcm(r.queue.splice(0));
           const x = await api('POST', `/mic/${r.id}/audio`, undefined, { raw: new Blob([pcm.buffer]), timeout: 20000, base: r.base });
-          if (rec === r && x && x.text) { r.heard = x.text; mtext.textContent = x.text; }
+          if (rec === r && x && x.text) { r.heard = x.text; mtext.textContent = x.text; saySend(r); }
           if (!all) break;
         }
       } finally { r.sending = false; }
+    }
+    // "send 23" has been the last thing heard for SAY_MS (counted from the computer's answers, so a signal gap in the
+    // middle of a sentence never counts as a pause)
+    function saySend(r) {
+      const now = Date.now(); const gap = r.sayAt ? Math.min(400, now - r.sayAt) : 0; // (one late answer adds 0.4 s at most)
+      if (!saidSend(r.heard).go) { r.sayAt = 0; r.saySum = 0; return; }
+      r.sayAt = now; r.saySum = (r.saySum || 0) + gap;
+      if (r.saySum >= SAY_MS) micStop(true);
     }
     function micOff(r) { r.closed = true; clearInterval(r.tick); clearInterval(r.safeTick); micLetGo(); }
     function micDrop(r) { if (r.id) api('DELETE', `/mic/${r.id}`, undefined, { base: r.base }).catch(() => {}); }
@@ -2880,7 +2901,7 @@
       toast(e && e.name === 'NotAllowedError' ? 'The mic is blocked for this app. Allow the microphone when it asks (or in Settings), then try again.'
         : e && e.offline ? 'Can\'t reach your computers.' : `Mic: ${(e && e.message) || e}`, 'err');
     }
-    async function micStop() {
+    async function micStop(said) { // (said: "send 23" stopped it)
       const r = rec; if (!r) return;
       rec = null; r.stopping = true; paintMic();
       if (!r.live) { micOff(r); micDrop(r); micSafe.forget(r); return; } // (the mic never opened: nothing was said)
@@ -2895,8 +2916,9 @@
         lsSet(draftKey, box.value); grow();
         return box.value;
       };
-      const heard = String(r.heard || '').trim();
-      const shown = heard ? put(heard) : null; // (in the box at once, like F5)
+      let go = false; // (send it once it is written down)
+      const live = String(r.heard || '').trim(); const heard = saidSend(live).text;
+      const shown = live ? put(heard) : null; // (in the box at once, like F5)
       // Keep listening a moment after the tap (owner 11-12 Oct 2026 on the Tesla: the last word was cut off): a
       // browser hands the sound over late, so the last word is still on its way when the stop is tapped. The tail
       // ends once MIC_QUIET_MS of quiet has come in (the word is in), at most MIC_TAIL_MS.
@@ -2934,11 +2956,15 @@
         ok = true;
         if (shown != null && box.value !== shown) return; // (typed in the box meanwhile: leave it)
         if (!t && shown == null) { toast('Heard nothing.'); return; }
-        put(t || heard);
-      } catch (e) { if (e.status === 422) { ok = true; toast(e.message, 'err'); } else if (sec >= 3) toast('Kept the recording · retrying', 'err'); else toast(e.offline ? `Can't reach your computers. ${shown != null ? 'The words so far are in the box.' : 'Nothing was written down.'}` : e.message, 'err'); }
+        const f = saidSend(t || live); put(f.text);
+        go = f.go || (!!said && !SAY_ANY.test(t)); // (still in there with words after it: he went on talking, so not sent)
+        if (said && !go) toast('Not sent · you kept talking', 'err');
+      } catch (e) { if (said && shown != null && box.value === shown) { ok = true; go = true; } // (every word was heard live: send those)
+        else if (e.status === 422) { ok = true; toast(e.message, 'err'); } else if (sec >= 3) toast('Kept the recording · retrying', 'err'); else toast(e.offline ? `Can't reach your computers. ${shown != null ? 'The words so far are in the box.' : 'Nothing was written down.'}` : e.message, 'err'); }
       finally {
         if (ok) micSafe.forget(r); else micSafe.lost(r); // (not written down: the phone's copy is, later)
         micBtn.disabled = false; box.placeholder = 'Message'; if (micWriting === writing) micWriting = null; written();
+        if (go && !sendWaits) send(); // (Send tapped meanwhile: that one is already sending it)
       }
     }
     // keep a Grok mic ready on the computer while this chat is on screen (no ~1 s connect after the tap, lib/phonemic.js)
@@ -2953,7 +2979,8 @@
     const onMicLost = () => { if (rec && rec.live) { toast('Mic stopped by the phone · writing it down', 'err'); micStop(); } };
     micLostHook = onMicLost;
     // words rescued from a recording that ended without them: into this box
-    const micSink = (t, sec) => {
+    const micSink = (words, sec) => {
+      const t = saidSend(words).text; if (!t) return;
       const v = box.value; box.value = v + (v && !/\s$/.test(v) ? ' ' : '') + t; lsSet(draftKey, box.value); grow(); paintMic();
       toast(`Recovered ${sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} s`} recording · in the box`);
     };
@@ -2972,7 +2999,7 @@
       // Send right after the mic (or while it still listens) sends the WHOLE sentence, like Enter after F5 on the Mac
       // (owner 11 Oct 2026: "I can literally click enter right away without even checking the words").
       if (rec) micStop();
-      if (micWriting) { sendBtn.disabled = true; await micWriting; }
+      if (micWriting) { sendBtn.disabled = true; sendWaits++; await micWriting; sendWaits--; }
       const text = box.value;
       if (!text.trim() && !shots.length) return;
       const sent = shots; // (photos still on their way are waited for)
