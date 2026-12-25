@@ -3296,7 +3296,7 @@
     function render() {
       if (!data.folders) { body.innerHTML = '<div class="glabel">&nbsp;</div><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>'; return; }
       if (!data.folders.length) { body.innerHTML = `<div class="empty"><b>No folders yet</b>Folders you use in FoxyMind show up here.${has('newfolder') ? '<button class="btn secondary" data-act="newfolder">New folder</button>' : ''}</div>`; return; }
-      // Sub-folders are a drop-down of their folder (owner 25 Dec 2026), as in the Mac's list: shut = only the ones with a session open
+      // Sub-folders are a drop-down of their folder (owner 25 Dec 2026), as in the Mac's list: open unless he folds it; folded = only the ones with a session open
       const all = data.folders; const byId = new Map(all.map((f) => [f.id, f])); const kids = new Map(); const tops = [];
       for (const f of all) {
         let up = f.parent && byId.get(f.parent); const seen = new Set([f.id]);
@@ -3306,7 +3306,7 @@
       const live = (f) => !!f.open || (kids.get(f.id) || []).some(live);
       const order = (l) => [...l.filter(live), ...l.filter((f) => !live(f))]; // (the server's order inside each half)
       const tree = (f, d) => {
-        const l = order(kids.get(f.id) || []); const idle = l.filter((k) => !live(k)).length; const open = !!(store.subOpen || {})[f.id];
+        const l = order(kids.get(f.id) || []); const idle = l.filter((k) => !live(k)).length; const open = !(store.subShut || {})[f.id];
         return row(f, d, idle, open) + l.filter((k) => open || live(k)).map((k) => tree(k, d + 1)).join('');
       };
       const row = (f, d, idle, open) => `<a class="frow${d ? ' sub' : ''}" style="--d:${Math.min(d, 3)}" data-id="${esc(f.id)}" href="#/f/${encodeURIComponent(f.id)}">
@@ -3349,7 +3349,7 @@
         }
       });
     }
-    body.addEventListener('click', (e) => { const b = e.target.closest('[data-subfold]'); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); const k = b.dataset.subfold; store.subOpen = Object.assign({}, store.subOpen, { [k]: !(store.subOpen || {})[k] }); save(); render(); });
+    body.addEventListener('click', (e) => { const b = e.target.closest('[data-subfold]'); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); const k = b.dataset.subfold; store.subShut = Object.assign({}, store.subShut, { [k]: !(store.subShut || {})[k] }); save(); render(); });
     body.addEventListener('click', (e) => { const a = e.target.closest('a.frow'); if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); } });
     holdRename(body, 'a.frow', (a) => heldFolder(a.dataset.id), (s, name) => { folderNamed(s.id, name); render(); if (fl) fl.kick(); }, 'folders');
     el.addEventListener('click', (e) => { if (e.target.closest('[data-act="newfolder"]')) newFolder(); });
