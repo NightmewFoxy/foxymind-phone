@@ -243,6 +243,7 @@
     photo: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2.5" y="4.5" width="17" height="13" rx="2.6"/><circle cx="8" cy="9.5" r="1.7"/><path d="m3 16 5-4.5 3.5 3 3-2.5 4.5 4" stroke-linecap="round"/></svg>',
     clip: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18.5 10-7.6 7.6a4.6 4.6 0 0 1-6.5-6.5l7.9-7.9a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.2-2.2l7-7"/></svg>',
     mic: '<svg width="20" height="22" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="6.5" y="2" width="7" height="11.5" rx="3.5"/><path d="M3.5 10.5a6.5 6.5 0 0 0 13 0M10 17v3"/></svg>',
+    say: '<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6v4.8h3.1l4.9 4V4.6l-4.9 4z"/><path d="M14.2 8a4.3 4.3 0 0 1 0 6M16.8 5.3a8 8 0 0 1 0 11.4"/></svg>',
     stop: '<svg width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" rx="2.5" fill="currentColor"/></svg>',
     send: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15V3M3.5 8.5 9 3l5.5 5.5"/></svg>',
     share: '<svg width="20" height="22" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V2M6 5.5 10 1.6l4 3.9"/><path d="M6.5 8.5H4.5a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 4.5 20.5h11a1.5 1.5 0 0 0 1.5-1.5v-9a1.5 1.5 0 0 0-1.5-1.5h-2"/></svg>',
@@ -1911,7 +1912,92 @@
     } catch (e) { if (!shut) sh.body.innerHTML = `<div class="empty">${esc(e.offline ? 'Can\'t reach your computers' : e.message)}</div>`; }
   }
 
+  // ---------- the speaker button (owner 27 Dec 2026: "Allow the one tap to read reply from tesla"; wide layout only) ----------
+  // A computer makes the sound (lib/say.js: Windows' voice is the natural one, the Mac's own the spare) and it plays while it is
+  // still being made. A line that breaks carries on at the same byte. The <audio> is dropped at the end: the car's music comes back.
+  const sayer = (() => {
+    const FEED = !!(window.MediaSource && MediaSource.isTypeSupported('audio/mpeg'));
+    let cur = null; let good = null; let paint = () => {};
+    const state = () => (cur ? (cur.first ? 'on' : 'wait') : '');
+    async function call(base, path, body, ms, keepalive) {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+      try {
+        const r = await fetch(`${base}/phone/api${path}`, { method: 'POST', mode: 'cors', credentials: 'omit', signal: ctl.signal, keepalive: !!keepalive, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${store.token}` }, body: JSON.stringify(body || {}) });
+        const j = await r.json().catch(() => null); if (!j) throw new TypeError('no answer'); if (!r.ok) throw new Error(j.error || `Error ${r.status}`); return j; // (no JSON = Cloudflare's own error page: that computer is off)
+      } finally { clearTimeout(t); }
+    }
+    const both = () => (store.devBase ? [store.devBase] : [baseOf('pc'), baseOf('mac')].filter(Boolean));
+    const order = () => { const l = both(); return good && l[1] === good.base && Date.now() - good.at < 10 * 60e3 ? l.reverse() : l; }; // (Windows didn't answer a moment ago: the Mac first)
+    // the voice takes a few seconds to start: asked for when a chat opens
+    async function warm() { for (const base of both()) { try { await call(base, '/say/warm', {}, 5000); good = { base, at: Date.now() }; return; } catch (e) { /* the other one */ } } }
+    const over = (c, why) => { if (c.id) call(c.base, `/say/${c.id}/done`, { why, first: c.first || 0, heard: Math.round(c.a.currentTime || 0) }, 8000, true).catch(() => {}); };
+    function end(why) {
+      const c = cur; if (!c) return; cur = null; clearInterval(c.tick); if (c.net) c.net.abort(); over(c, why);
+      c.a.pause(); c.a.removeAttribute('src'); c.a.load(); if (c.url) URL.revokeObjectURL(c.url); paint();
+    }
+    function fail(c, e) {
+      if (cur !== c) return; end('failed');
+      toast(e && e.name === 'NotAllowedError' ? 'Tap again to listen' : /^(TypeError|AbortError)$/.test((e && e.name) || '') ? 'Can\'t reach your computers' : (e && e.message) || 'Reading stopped. Tap again.', 'err');
+    }
+    const put = (c, bytes) => new Promise((ok, bad) => { if (cur !== c) { ok(); return; } c.sb.addEventListener('updateend', ok, { once: true }); c.sb.addEventListener('error', () => bad(new Error('Reading stopped. Tap again.')), { once: true }); c.sb.appendBuffer(bytes); });
+    async function from(c, base) { // one computer reads it
+      const ask = async () => { const r = await call(base, '/say', { text: c.text }, 6000); c.base = base; c.id = r.id; if (cur !== c) over(c, 'stop'); };
+      await ask(); if (cur !== c) return;
+      if (!FEED) { c.a.src = `${base}/phone/api/media/say/${c.id}`; await c.a.play(); return; } // (starts once all of it is here)
+      if (!c.sb) { await c.open; if (cur !== c) return; c.sb = c.ms.addSourceBuffer('audio/mpeg'); }
+      for (let broke = 0, again = 0; cur === c;) {
+        const had = c.got; let r = null; c.net = new AbortController(); c.last = Date.now();
+        try {
+          r = await fetch(`${base}/phone/api/media/say/${c.id}?at=${had}`, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: c.net.signal });
+          if (r.ok) {
+            const rd = r.body.getReader();
+            for (;;) { const x = await rd.read(); if (x.done || cur !== c) break; c.last = Date.now(); broke = 0; c.got += x.value.length; await put(c, x.value); }
+            if (cur !== c) return;
+            if (c.got === had) { c.all = true; if (c.ms.readyState === 'open') c.ms.endOfStream(); return; } // (nothing more: that was all)
+            continue;
+          }
+        } catch (e) { if (cur !== c) return; if (!c.got || ++broke > 5) throw e; await sleep(500 * broke); continue; }
+        if (r.status === 404 && again++ < 3) { await ask(); continue; } // (it restarted, or gave up on us: made again, on from here)
+        if (r.status === 503 || !c.got || ++broke > 5) throw new Error('Reading stopped. Tap again.');
+        await sleep(500 * broke);
+      }
+    }
+    async function run(c) {
+      let last = null; const tried = [];
+      for (const look of [false, true]) {
+        if (look) { if (store.devBase || !store.topic) break; await rediscover().catch(() => {}); } // (their addresses may have moved)
+        for (const base of order()) {
+          if (tried.includes(base)) continue; tried.push(base);
+          try { await from(c, base); if (cur === c) good = { base, at: Date.now() }; return; } catch (e) { if (cur !== c) return; if (c.got || (e && e.name === 'NotAllowedError')) throw e; last = e; }
+        }
+      }
+      throw last || new Error('Can\'t reach your computers');
+    }
+    function read(text) { // (called in the tap itself: that is what lets it play)
+      end('stop'); const a = new Audio(); const c = cur = { a, text, got: 0, first: 0, t0: performance.now(), last: Date.now() };
+      a.addEventListener('playing', () => { if (cur === c && !c.first) { c.first = Math.max(1, Math.round(performance.now() - c.t0)); paint(); } });
+      a.addEventListener('ended', () => { if (cur === c) end('end'); });
+      a.addEventListener('pause', () => { if (cur === c && !a.ended && c.first) end('stop'); }); // (a call, the car's own pause button)
+      a.addEventListener('error', () => { if (cur === c && a.getAttribute('src')) fail(c, new Error('Reading stopped. Tap again.')); });
+      if (FEED) {
+        c.ms = new MediaSource(); c.open = new Promise((ok) => { c.ms.addEventListener('sourceopen', ok, { once: true }); });
+        a.src = c.url = URL.createObjectURL(c.ms); a.play().catch((e) => { if (e && e.name === 'NotAllowedError') fail(c, e); });
+      }
+      c.tick = setInterval(() => { if (!c.all && c.net && Date.now() - c.last > 12000) { c.last = Date.now(); c.net.abort(); } }, 1000); // (a line that hangs)
+      run(c).catch((e) => fail(c, e)); paint();
+    }
+    return { state, warm, read, end, onPaint(f) { paint = f; }, offPaint(f) { if (paint === f) paint = () => {}; } };
+  })();
+  // What is read of a reply: its last words, after the last step; very short ones ("Done.") with the ones before them
+  function sayOf(parts) {
+    const runs = [[]];
+    for (const p of parts || []) { if (!p) continue; const l = runs[runs.length - 1]; if (p.type !== 'text') { if (l.length) runs.push([]); } else if (p.text && p.text.trim()) l.push(p.text.trim()); }
+    const l = runs.filter((x) => x.length).map((x) => x.join('\n\n')); const last = l.pop() || ''; const prev = l.pop() || '';
+    return last.length < 80 && prev.length > 200 ? `${prev}\n\n${last}` : last;
+  }
+
   const replyText = new Map(); // hash -> a reply's whole text, for its Copy button
+  const replySay = new Map(); // the same hash -> what the speaker button reads of it
   function messageItems(messages) {
     const items = [];
     let lastAt = 0;
@@ -1929,7 +2015,7 @@
         // (owner 26 Oct 2026: one tap copies the whole reply, its text parts as written)
         const all = (m.parts || []).filter((p) => p && p.type === 'text' && p.text && p.text.trim()).map((p) => p.text.trim()).join('\n\n');
         let cp = '';
-        if (all) { const k = hashStr(all); replyText.set(k, all); cp = `<button type="button" class="msgcopy" data-copy="${k}">${I.copy2}<span>Copy</span></button>`; }
+        if (all) { const k = hashStr(all); replyText.set(k, all); replySay.set(k, sayOf(m.parts)); cp = `<button type="button" class="msgcopy" data-copy="${k}">${I.copy2}<span>Copy</span></button>`; }
         html = `<div class="msg assistant">${inner}${cp}</div>`;
       } else html = `<div class="msg system">${esc(m.text || '')}</div>`;
       items.push({ key: `${m.role}${m.at || ''}:${hashStr(html)}`, html });
@@ -1990,6 +2076,7 @@
           <label class="cbtn pbtn phbtn" data-act="photo" aria-label="${has('videos') ? 'Add photos or videos' : 'Add photos'}" role="button">${I.photo}<input class="pfile" type="file" accept="${has('videos') ? 'image/*,video/*' : 'image/*'}" multiple></label>
           <label class="cbtn pbtn fbtn" aria-label="Add files" role="button" hidden>${I.clip}<input class="ffile" type="file" multiple></label>
           <textarea class="inbox" rows="1" placeholder="Message" enterkeyhint="enter" autocapitalize="sentences" aria-label="Message"></textarea>
+          <button type="button" class="cbtn saybtn" data-act="say" data-feat="say" aria-label="Read the reply out loud">${I.say}</button>
           <button class="cbtn micbtn" data-act="mic" aria-label="Talk (Grok mic)">${I.mic}</button>
           <button class="send" data-act="send" aria-label="Send" disabled><span>${I.send}</span></button>
         </div>
@@ -2011,7 +2098,7 @@
     const paintWrap = () => { term.textContent = shown(screen.text); term.classList.toggle('wrap', wrap); $('[data-act="wrap"]', el).textContent = wrap ? 'Wrap: on' : 'Wrap: off'; };
     const hint = $('.hint', el);
     const box = $('.inbox', el);
-    const sendBtn = $('.send', el);
+    const sendBtn = $('.send', el); const sayBtn = $('.saybtn', el);
     const suggEl = $('.sugg', el);
     const mbar = $('.mbar', el);
     const mchip = $('.mchip', el);
@@ -2346,7 +2433,7 @@
       chatScroll.hidden = t !== 'chat';
       screenScroll.hidden = t !== 'screen';
       if (t !== 'chat') { jumpEl.hidden = true; suggEl.hidden = true; }
-      keysEl.hidden = t !== 'screen';
+      keysEl.hidden = t !== 'screen'; sayBtn.classList.toggle('off', t !== 'chat'); // (the terminal has no reply to read)
       newPill.hidden = true;
       if (chatLoop) { chatLoop.stop(); chatLoop = null; }
       if (screenLoop) { screenLoop.stop(); screenLoop = null; }
@@ -2928,7 +3015,7 @@
       micBtn.hidden = !!(data.hello && data.hello.mic === false);
       micBtn.classList.toggle('on', !!rec); micBtn.innerHTML = rec ? I.stop : I.mic;
       micBtn.setAttribute('aria-label', rec ? 'Stop and put the words in the box' : 'Talk (Grok mic)');
-      micline.hidden = !rec;
+      micline.hidden = !rec; sayBtn.disabled = !!rec; // (it would hear itself)
       sendBtn.disabled = !rec && !box.value.trim() && !shots.length; // (Send while it listens = stop and send)
     }
     function joinPcm(parts) {
@@ -2974,6 +3061,7 @@
       micline.classList.add('live'); if (!r.heard) mtext.textContent = 'Listening…';
     }
     async function micStart() {
+      sayer.end('mic');
       const r = { id: null, queue: [], all: [], seq: 0, seqMode: micSeq(), once: !!(data.hello && (data.hello.features || []).includes('miconce')) };
       rec = r; micSafe.begin(r); micline.classList.remove('live'); mtext.textContent = 'Starting the mic…'; paintMic();
       // The computer is asked in the background. Before (v9) the sound only started once it had answered, a second
@@ -3098,6 +3186,26 @@
     micBtn.addEventListener('click', () => { if (rec) micStop(); else micStart(); });
     $('[data-act="mcancel"]', el).addEventListener('click', () => { const r = rec; if (!r) return; rec = null; micOff(r); micDrop(r); micSafe.forget(r); paintMic(); });
     paintMic();
+    // ----- the speaker: one tap reads the reply out loud, another one stops it -----
+    // At the bottom: the newest reply, with the question it waits on. Scrolled up: the reply in the middle of the screen.
+    function toSay() {
+      const all = $$('.msg.assistant .msgcopy', chatEl); let b = all[all.length - 1]; let ask = '';
+      if (atBottom) {
+        const mine = $$('.msg.user', chatEl).pop();
+        if (b && mine && (b.compareDocumentPosition(mine) & Node.DOCUMENT_POSITION_FOLLOWING)) b = null; // (my last prompt has no reply yet)
+        if (q && !q.review) ask = `Question: ${q.question}\n\n${q.options.filter((o) => !o.type).map((o) => `Option ${o.n}: ${o.label}${o.desc && o.desc !== o.label ? `. ${o.desc}` : ''}`).join('\n\n')}`;
+      } else { const mid = chatScroll.scrollTop + chatScroll.clientHeight / 2; b = all.filter((x) => x.closest('.it').offsetTop <= mid).pop() || all[0]; }
+      return [b ? replySay.get(b.dataset.copy) : '', ask].filter(Boolean).join('\n\n') || 'No reply yet.';
+    }
+    const paintSay = () => {
+      const s = sayer.state(); sayBtn.classList.toggle('on', s === 'on'); sayBtn.innerHTML = s === 'on' ? I.stop : s ? '<span class="spin sm"></span>' : I.say;
+      sayBtn.setAttribute('aria-label', s ? 'Stop reading' : 'Read the reply out loud');
+    };
+    sayer.onPaint(paintSay);
+    sayBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    sayBtn.addEventListener('click', () => { if (sayer.state()) sayer.end('stop'); else if (!chat.loaded) toast('Still loading…'); else sayer.read(toSay()); });
+    const sayWarm = () => { if (!document.hidden && has('say') && sayBtn.offsetWidth) sayer.warm(); };
+    const sayTick = setInterval(sayWarm, 5 * 60e3); setTimeout(sayWarm, 800); document.addEventListener('visibilitychange', sayWarm);
     // the phone ended the mic itself (a call, Siri, another app took it): stop and write down what was heard
     const onMicLost = () => { if (rec && rec.live) { toast('Mic stopped by the phone · writing it down', 'err'); micStop(); } };
     micLostHook = onMicLost;
@@ -3435,6 +3543,7 @@
         micSafe.clearSink(micSink);
         micRelease(mic);
         clearInterval(warmTick); document.removeEventListener('visibilitychange', onVis);
+        sayer.end('left'); sayer.offPaint(paintSay); clearInterval(sayTick); document.removeEventListener('visibilitychange', sayWarm);
         for (const p of shots) URL.revokeObjectURL(p.url);
         unwatch();
       },
@@ -4839,7 +4948,7 @@
         for (let i = 0; i < 60 && !(reg.active && !reg.installing && !reg.waiting && await caches.has(`fm-phone-v${v.v}`)); i++) await sleep(500);
         if (reg.installing || !(await caches.has(`fm-phone-v${v.v}`))) return; // (slow line: the next look)
       }
-      const busy = [...document.querySelectorAll('textarea, input[type=text]')].some((x) => x.value && x.value.trim()) || document.querySelector('.micbtn.on, .shot.up');
+      const busy = [...document.querySelectorAll('textarea, input[type=text]')].some((x) => x.value && x.value.trim()) || document.querySelector('.micbtn.on, .shot.up') || sayer.state();
       if (busy) return;
       try { if (sessionStorage.getItem('fmReloadedFor') === String(v.v)) return; sessionStorage.setItem('fmReloadedFor', String(v.v)); } catch (e) { return; } // (once per version, never a loop)
       location.reload();

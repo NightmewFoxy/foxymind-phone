@@ -391,6 +391,10 @@ details.toolrun .tools { margin: 0 0 4px; border-left: 0; }
 .pbtn input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 .micbtn.on { color: #fff; background: #e5484d; width: 36px; height: 36px; margin: 4px 1px; animation: micpulse 1.4s ease-out infinite; }
 .micbtn.on svg { width: 14px; height: 14px; }
+/* the speaker: reads the reply out loud (wide layout, the Tesla) */
+.saybtn { display: none; }
+.saybtn.on { color: var(--accent-ink); background: var(--accent); width: 36px; height: 36px; margin: 4px 1px; }
+.saybtn.on svg { width: 14px; height: 14px; }
 @keyframes micpulse { 0% { box-shadow: 0 0 0 0 rgba(229,72,77,.55); } 100% { box-shadow: 0 0 0 12px rgba(229,72,77,0); } }
 .micline { display: flex; align-items: center; gap: 9px; margin: 0 12px 8px; padding: 8px 8px 8px 12px; border-radius: 12px; border: 1px solid var(--line-2); font-size: 15px; color: var(--text); }
 .micline .mdot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; animation: mdot .5s ease-in-out infinite alternate; transition: transform .08s linear; }
@@ -741,6 +745,7 @@ body.kb .sv .seg { display: none; }
   #app { zoom: 1.25; height: calc(var(--vvh, 100vh) / 1.25); left: 50%; right: auto; width: min(calc(100vw / 1.25), 820px); transform: translate(-50%, var(--vvt, 0px));
     border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
   #toasts { zoom: 1.25; }
+  .saybtn:not(.off) { display: grid; }
   .sheetwrap { zoom: 1.25; height: calc(var(--vvh, 100vh) / 1.25); width: calc(100vw / 1.25); right: auto; }
   .sheet { left: 50%; right: auto; width: min(calc(100vw / 1.25), 820px); margin-left: calc(min(calc(100vw / 1.25), 820px) / -2); }
 }
