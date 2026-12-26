@@ -279,6 +279,10 @@ a.tapto { color: var(--accent-text); text-decoration: underline; text-decoration
 .msg.user a.tapto { color: inherit; text-decoration-color: currentColor; }
 .fileview .sbody { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
 .fileview .fv-img, .fileview .fv-video { display: block; width: 100%; height: auto; max-height: 100%; object-fit: contain; }
+.fileview .sbody:has(> .fv-video) { display: flex; align-items: center; background: #000; }
+.fileview .fv-video { width: 100%; height: 100%; background: #000; }
+.sentf { margin: 8px 0; padding: 12px 14px; border-radius: 12px; background: var(--bg-3); color: var(--text-3); overflow-wrap: anywhere; }
+.sentf a.tapto { display: block; margin: -12px -14px; padding: 12px 14px; text-decoration: none; font-weight: 600; }
 .fileview .fv-audio { width: calc(100% - 32px); margin: 24px 16px; }
 .fileview iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .fileview .fv-text { margin: 0; padding: 8px 16px 32px; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

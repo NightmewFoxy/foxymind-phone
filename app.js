@@ -1786,7 +1786,9 @@
     for (const p of parts || []) {
       if (!p) continue;
       if (p.type === 'tool') { run.push(p); continue; }
+      if (p.type === 'files' && run.length && run[run.length - 1].name === 'SendUserFile') run.pop(); // (its card says it)
       flush();
+      if (p.type === 'files') { for (const f of p.files || []) out += `<div class="sentf" data-path="${esc(f)}">${esc(String(f).split(/[\\/]/).pop())}</div>`; continue; }
       if (p.type === 'text' && p.text && p.text.trim()) {
         // code blocks scroll sideways, so their Copy button sits on a still wrapper above the scrolling part
         // (a phone fenced to one folder: a picture of that folder in the reply, ![x](images/x.png), is shown)
@@ -1827,7 +1829,7 @@
     }
     return out;
   }
-  const textNodes = (root) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('a, button, .chip, .tsep') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) }); const l = []; while (w.nextNode()) l.push(w.currentNode); return l; };
+  const textNodes = (root) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('a, button, .chip, .tsep, .sentf') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) }); const l = []; while (w.nextNode()) l.push(w.currentNode); return l; };
   // [start, end, make()] pieces of one text node become links, last first
   function wrapIn(node, spots) {
     for (const [a, z, make] of spots.sort((x, y) => y[0] - x[0])) { const mid = node.splitText(a); mid.splitText(z - a); const el = make(); mid.replaceWith(el); el.append(mid); }
@@ -1844,12 +1846,15 @@
   async function linkFiles(it, id) {
     if (it._files || !has('openfile')) return; it._files = true; const rows = [];
     for (const n of textNodes(it)) { let at = 0; for (const line of n.data.split('\n')) { if (line.length < 2000 && PATHISH.test(line.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, ' '))) rows.push({ n, at, line }); at += line.length + 1; } }
+    for (const f of it.querySelectorAll('.sentf')) if (!f.firstElementChild) rows.push({ f, line: f.dataset.path });
     if (!rows.length) return;
     try {
       const by = new Map();
       for (let i = 0; i < rows.length; i += 40) {
         const part = rows.slice(i, i + 40); const r = await api('POST', `/sessions/${encodeURIComponent(id)}/links`, { texts: part.map((x) => x.line) }, { timeout: 60000 });
-        part.forEach((x, k) => { for (const l of r.links[k] || []) { if (!by.has(x.n)) by.set(x.n, []); by.get(x.n).push([x.at + l.s, x.at + l.e, () => linkEl({ file: l.f, name: l.name })]); } });
+        part.forEach((x, k) => { for (const l of r.links[k] || []) {
+          if (x.f) { if (!x.f.firstElementChild) { const a = linkEl({ file: l.f, name: l.name, path: x.line }); a.textContent = l.name; x.f.replaceChildren(a); } continue; }
+          if (!by.has(x.n)) by.set(x.n, []); by.get(x.n).push([x.at + l.s, x.at + l.e, () => linkEl({ file: l.f, name: l.name })]); } });
       }
       // (a session's name linked meanwhile cut the text: looked at again at the next draw)
       for (const [n, spots] of by) { if (n.isConnected && spots.every((s) => s[1] <= n.data.length)) wrapIn(n, spots); else it._files = false; }
@@ -1857,16 +1862,42 @@
   }
   const kb = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
   async function openFile(a, id) {
-    const name = a.dataset.name || a.textContent; const base = `/sessions/${encodeURIComponent(id)}`; let url = null; let shut = false; let file = null;
+    const name = a.dataset.name || a.textContent; const base = `/sessions/${encodeURIComponent(id)}`; let url = null; let shut = false; let file = null; let vid = null; let from = null;
     const sh = sheet({ title: name, cls: 'full fileview', html: '<div class="empty">Opening…</div>', headRight: `<button type="button" class="btn-sm" data-act="fshare" hidden>Share</button><button type="button" class="ibtn" data-act="fclose" aria-label="Close">${I.close}</button>`,
-      onClose: () => { shut = true; if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); },
-      onClick: (e) => { if (e.target.closest('[data-act="fclose"]')) sh.close(); else if (e.target.closest('[data-act="fshare"]') && file) navigator.share({ files: [file] }).catch(() => {}); } });
+      onClose: () => { shut = true; if (vid) { vid.pause(); vid.removeAttribute('src'); vid.load(); } if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); },
+      onClick: (e) => { if (e.target.closest('[data-act="fclose"]')) sh.close(); else { const s = e.target.closest('[data-act="fshare"]'); if (s) { if (file) navigator.share({ files: [file] }).catch(() => {}); else if (vid) getFile(s); } } } });
+    const toFile = (b) => { try { file = new File([b], name, { type: b.type || 'application/octet-stream' }); if (!(navigator.canShare && navigator.canShare({ files: [file] }))) file = null; } catch (e) { file = null; } return file; };
+    // (a video is only fetched whole when he wants to share it: then one more tap, iOS opens Share only from a tap)
+    async function getFile(s) {
+      s.disabled = true; s.textContent = 'Getting it…';
+      try { const b = await api('GET', `${base}/filebytes?f=${encodeURIComponent(a.dataset.file)}`, undefined, { blob: true, timeout: 600000 }); if (shut) return; if (!toFile(b)) throw new Error('This phone can\'t share it'); await navigator.share({ files: [file] }).catch(() => {}); s.textContent = 'Share'; } catch (e) { if (shut) return; s.textContent = 'Share'; toast(e.offline ? 'Can\'t reach your computers' : e.message); }
+      s.disabled = false;
+    }
     try {
       const q = () => `?f=${encodeURIComponent(a.dataset.file)}`; let v;
-      try { v = await api('GET', `${base}/openfile${q()}`, undefined, { timeout: 60000 }); } catch (e) {
+      const ask = async () => { v = await api('GET', `${base}/openfile${q()}`, undefined, { timeout: 60000, used: (b) => { from = b; } }); };
+      const look = async () => { try { await ask(); } catch (e) {
         if (e.status !== 410) throw e; // (the other computer answers now, or it was long ago: asked for anew)
-        const r = await api('POST', `${base}/links`, { texts: [a.textContent] }); const l = (r.links[0] || [])[0]; if (!l) throw new Error('That file isn\'t there any more');
-        a.dataset.file = l.f; v = await api('GET', `${base}/openfile${q()}`, undefined, { timeout: 60000 });
+        const r = await api('POST', `${base}/links`, { texts: [a.dataset.path || a.textContent] }); const l = (r.links[0] || [])[0]; if (!l) throw new Error('That file isn\'t there any more');
+        a.dataset.file = l.f; await ask();
+      } };
+      await look();
+      if (!shut && v.media) {
+        const el = document.createElement(v.kind); vid = el; el.controls = true; el.playsInline = true; el.setAttribute('playsinline', ''); el.preload = 'metadata'; el.className = `fv-${v.kind}`;
+        let at = 0; let tries = 0; const src = () => { el.src = `${from}/phone/api${v.media}`; }; const play = () => { const x = el.play(); if (x) x.catch(() => {}); }; // (not allowed to start by itself: its play button is there)
+        el.addEventListener('timeupdate', () => { if (el.currentTime > 0) { at = el.currentTime; if (at > 0.5) tries = 0; } });
+        // (the way in changed or a computer restarted meanwhile: a new address, on from the same second)
+        el.addEventListener('error', async () => {
+          if (shut || !el.getAttribute('src')) return; const back = at; const e = el.error;
+          try { if (tries++ >= 2) throw new Error(e && e.code >= 3 ? 'This phone can\'t play this kind of video' : 'The video stopped loading. Close it and tap it again.'); await new Promise((r) => setTimeout(r, 1000 * tries)); await look(); if (shut) return; src(); if (back) el.addEventListener('loadedmetadata', () => { el.currentTime = back; }, { once: true }); play(); }
+          catch (x) { if (!shut) sh.body.innerHTML = `<div class="empty">${esc(x.offline ? 'Can\'t reach your computers' : x.message)}</div>`; }
+        });
+        src(); sh.body.replaceChildren(el); play();
+        if (v.kind === 'video' && el.webkitEnterFullscreen) { // (iPhone: the player's own corner button is tiny and at the very edge)
+          const s = document.createElement('button'); s.type = 'button'; s.className = 'btn-sm'; s.textContent = 'Full screen'; s.addEventListener('click', () => { try { el.webkitEnterFullscreen(); } catch (e) { toast('Wait until it plays'); } }); $('[data-act="fshare"]', sh.el).before(s);
+        }
+        if (navigator.canShare && (!v.size || v.size < 150e6)) { const s = $('[data-act="fshare"]', sh.el); s.hidden = false; if (v.size) s.title = kb(v.size); }
+        return;
       }
       if (shut) return; if (v.kind === 'none') { sh.body.innerHTML = '<div class="empty">This kind of file can\'t be shown here</div>'; return; }
       const b = await api('GET', `${base}/filebytes${q()}`, undefined, { blob: true, timeout: 180000 }); if (shut) return;
