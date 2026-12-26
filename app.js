@@ -3658,7 +3658,7 @@
     function render() {
       if (!data.folders) { body.innerHTML = '<div class="glabel">&nbsp;</div><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>'; return; }
       if (!data.folders.length) { body.innerHTML = `<div class="empty"><b>No folders yet</b>Folders you use in FoxyMind show up here.${has('newfolder') ? '<button class="btn secondary" data-act="newfolder">New folder</button>' : ''}</div>`; return; }
-      // Sub-folders are a drop-down of their folder (owner 25 Dec 2026), as in the Mac's list: open unless he folds it; folded = only the ones with a session open
+      // Sub-folders are a drop-down of their folder (owner 25 Dec 2026), as in the Mac's list: only under the folder he tapped last (store.subAt) and the ones above it (owner 27 Dec 2026)
       const all = data.folders; const byId = new Map(all.map((f) => [f.id, f])); const kids = new Map(); const tops = [];
       for (const f of all) {
         let up = f.parent && byId.get(f.parent); const seen = new Set([f.id]);
@@ -3667,14 +3667,16 @@
       }
       const live = (f) => !!f.open || (kids.get(f.id) || []).some(live); const fixed = (f) => !f.parent && (f.pinned || f.rank); // (Life, then by importance: idle or not)
       const order = (l) => [...l.filter(fixed), ...l.filter((f) => !fixed(f) && live(f)), ...l.filter((f) => !fixed(f) && !live(f))]; // (the server's order inside each half)
+      const up = new Set(); for (let x = byId.get(store.subAt); x && !up.has(x.id); x = x.parent && byId.get(x.parent)) up.add(x.id);
+      const sum = (f, k) => (f[k] || 0) + (kids.get(f.id) || []).reduce((n, x) => n + sum(x, k), 0); // (hidden sub-folders' waiting chats count on the row you see)
       const tree = (f, d) => {
-        const l = order(kids.get(f.id) || []); const idle = l.filter((k) => !live(k)).length; const open = !(store.subShut || {})[f.id];
-        return row(f, d, idle, open) + l.filter((k) => open || live(k)).map((k) => tree(k, d + 1)).join('');
+        const l = order(kids.get(f.id) || []); const idle = l.length; const open = up.has(f.id); // (up = that folder and its parents)
+        return row(f, d, idle, open) + (open ? l : []).map((k) => tree(k, d + 1)).join('');
       };
-      const row = (f, d, idle, open) => `<a class="frow${d ? ' sub' : ''}" style="--d:${Math.min(d, 3)}" data-id="${esc(f.id)}" href="#/f/${encodeURIComponent(f.id)}">
+      const row = (f, d, idle, open) => { const blue = open ? f.blue : sum(f, 'blue'), orange = open ? f.orange : sum(f, 'orange'); return `<a class="frow${d ? ' sub' : ''}" style="--d:${Math.min(d, 3)}" data-id="${esc(f.id)}" href="#/f/${encodeURIComponent(f.id)}">
         <span class="ficon">${I.folder}</span>
         <span class="smain"><span class="stitle">${esc(f.name)}</span><span class="ssub"><span class="mtag ${f.machine === 'pc' ? 'pc' : ''}">${esc(f.machineName || (f.machine === 'pc' ? 'Windows' : 'Mac'))}</span><span class="fo">${f.sessions ? `${f.sessions} session${f.sessions === 1 ? '' : 's'}` : 'No open sessions'}</span></span></span>
-        <span class="cnts">${f.blue ? `<span class="cnt blue"><i></i>${f.blue}</span>` : ''}${f.orange ? `<span class="cnt orange"><i></i>${f.orange}</span>` : ''}</span>${idle ? `<button type="button" class="subfold${open ? ' open' : ''}" data-subfold="${esc(f.id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} sub-folders">${I.chev}</button>` : I.chev}</a>`;
+        <span class="cnts">${blue ? `<span class="cnt blue"><i></i>${blue}</span>` : ''}${orange ? `<span class="cnt orange"><i></i>${orange}</span>` : ''}</span>${idle ? `<button type="button" class="subfold${open ? ' open' : ''}" data-subfold="${esc(f.id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} sub-folders">${I.chev}</button>` : I.chev}</a>`; };
       body.innerHTML = `<div class="glabel">${data.folders.length} folder${data.folders.length === 1 ? '' : 's'}</div><div class="list">${order(tops).map((f) => tree(f, 0)).join('')}</div>`;
     }
     async function fetchFolders() {
@@ -3711,7 +3713,7 @@
         }
       });
     }
-    body.addEventListener('click', (e) => { const b = e.target.closest('[data-subfold]'); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); const k = b.dataset.subfold; store.subShut = Object.assign({}, store.subShut, { [k]: !(store.subShut || {})[k] }); save(); render(); });
+    body.addEventListener('click', (e) => { const b = e.target.closest('[data-subfold]'); if (!b) { const r = e.target.closest('a.frow[data-id]'); if (r) { store.subAt = r.dataset.id; save(); } return; } e.preventDefault(); e.stopImmediatePropagation(); const k = b.dataset.subfold; const f = (data.folders || []).find((x) => x.id === k); store.subAt = b.classList.contains('open') ? (f && f.parent) || '' : k; save(); render(); });
     body.addEventListener('click', (e) => { const a = e.target.closest('a.frow'); if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); } });
     holdRename(body, 'a.frow', (a) => heldFolder(a.dataset.id), (s, name) => { folderNamed(s.id, name); render(); if (fl) fl.kick(); }, 'folders');
     el.addEventListener('click', (e) => { if (e.target.closest('[data-act="newfolder"]')) newFolder(); });
