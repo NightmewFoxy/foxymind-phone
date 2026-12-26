@@ -2566,7 +2566,9 @@
       if (!b) return;
       const tp = topPad();
       const viewTop = chatScroll.scrollTop + tp;
-      const users = $$('.msg.user', chatEl).map((n) => n.closest('.it') || n);
+      // (Claude's last reply is a stop too: ↑ first goes to its start, then to my last prompt, as on the Mac; owner 27 Dec 2026)
+      const said = $$('.msg.assistant', chatEl).pop();
+      const users = $$('.msg.user, .msg.assistant', chatEl).filter((n) => n === said || n.classList.contains('user')).map((n) => n.closest('.it') || n);
       const pos = (n) => n.offsetTop - tp - 10;
       let target = null;
       if (b.dataset.act === 'jup') { for (const n of users) if (n.offsetTop < viewTop - 14) target = n; }
