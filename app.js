@@ -3542,6 +3542,7 @@
   // Fable only, Wait or buy?, Who used it, the RAM line, plan dates, and the sections in an order of his own.
   const when = (ms) => clock(ms).replace(/^Today /, '');
   const dayOf = (ms) => new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const endClock = (ms) => { const d = new Date(ms); const h = d.getHours(); return `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}${h < 12 ? 'am' : 'pm'}`; };
   const USAGE_SECS = { claude: 'Claude', who: 'Who used it', other: 'Other' };
   const usageOrder = () => { const o = (Array.isArray(store.usageOrder) ? store.usageOrder : []).filter((k) => USAGE_SECS[k]); return [...new Set([...o, ...Object.keys(USAGE_SECS)])]; };
   // (the window's finishNowText, from the plan the Mac worked out: lib/finishweek.js decide)
@@ -3564,7 +3565,7 @@
     const f = a.finish;
     if (f && f.on) { const d = f.decision; const use = d && /^(burn|final|last|start|extra|late)$/.test(d.why || ''); return `<span class="utag fin${use ? '' : ' dim'}" title="Finishing the week">⚑ ${d && d.until > Date.now() ? `${use ? 'in use' : 'holds'} till ${esc(when(d.until))}` : 'finishing week'}</span>`; }
     const r = a.rule; if (!r) return '';
-    if (r.kind === 'ends' && r.at) return `<span class="utag first">using up · ends ${esc(dayOf(r.at))}</span>`;
+    if (r.kind === 'ends' && r.at) return `<span class="utag first">using up${a.renewsAt && a.renewsAt - Date.now() < 96 * 3600000 ? '' : ` · ends ${esc(dayOf(r.at))}`}</span>`; // (in the last 4 days the red tag says when)
     if (r.kind === 'now' && r.at) return `<span class="utag first">now till ${esc(when(r.at))}</span>`;
     if (r.kind === 'off' && r.at) return `<span class="utag skip">off till ${esc(when(r.at))}</span>`;
     if (r.kind === 'from') return `<span class="utag skip">${r.at ? `from ${esc(when(r.at))}` : 'waits'}</span>`;
@@ -3607,7 +3608,7 @@
       if (a.error) tags.push('<span class="utag errt">error</span>');
       // (the window's red countdown in the last 4 days before a plan renews or ends)
       const subH = a.renewsAt ? (a.renewsAt - Date.now()) / 3600000 : -1;
-      if (subH > 0 && subH < 96) tags.push(`<span class="utag spent">${subH >= 24 ? `${Math.floor(subH / 24)}d` : `${Math.max(1, Math.floor(subH))}h`}</span>`);
+      if (subH > 0 && subH < 96) tags.push(`<span class="utag spent">${subH >= 24 ? `${Math.floor(subH / 24)}d` : `${Math.max(1, Math.floor(subH))}h`} · ${a.renewGuess ? '~' : ''}${esc(endClock(a.renewsAt))}</span>`); // (owner, 26 Dec 2026: the exact time too)
       const bars = isOpen ? ws.map((w) => ubar(w, w.label)).join('') : `${w5 ? ubar(w5, '5-hour') : ''}${wk ? ubar(wk, 'Week') : ''}`;
       // (14 Nov, owner: "unable to press reset buttons": the window's Reset buttons, always shown, one per kind)
       const rbtns = (a.resets || []).map((k) => `<button class="btn-sm ureset${k.now ? ' go' : ''}${resetting === k.acct ? ' busy' : ''}" data-reset="${esc(k.acct)}" data-grant="${esc(k.grantId)}" data-what="${esc(k.what)}" data-name="${esc(a.name)}" data-why="${esc(k.why || '')}" data-now="${k.now ? 1 : 0}"${resetting ? ' disabled' : ''}>${resetting === k.acct ? 'Resetting…' : `↻ ${k.kind === 'fable' ? 'Fable' : k.now ? 'Reset now' : 'Reset'}${k.left > 1 ? ` ×${k.left}` : ''}`}</button>`).join('');
