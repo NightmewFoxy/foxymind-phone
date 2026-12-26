@@ -508,12 +508,14 @@
   const usedTime = window.FoxyUsed ? window.FoxyUsed({
     dev: isIOS ? 'iphone' : /Android/i.test(navigator.userAgent) ? 'android' : /Tesla|X11|Linux/i.test(navigator.userAgent) ? 'tesla' : 'web',
     busy: () => !!(mic && mic.onPcm) || sayer.state() === 'on',
-    send: async (m) => { if (!store.token || !has('used')) return false; const r = await api('POST', '/used', m, { timeout: 10000, keepalive: document.hidden }); usedTime.feed(r); return true; },
+    send: async (m) => { if (!store.token || !has('used')) return false; const r = await api('POST', '/used', m, { timeout: 10000, keepalive: document.hidden }); usedTime.feed(r); if (stepsNow) stepsNow.feed(r.steps); return true; },
     paint: (v) => {
       const x = window.FoxyUsed.clock(v.ms); $$('.usedt').forEach((b) => { b.hidden = !has('used'); if (b.textContent !== x) b.textContent = x; b.classList.toggle('live', v.live); });
       if (usedSheet) { const y = window.FoxyUsed.rows(v); if (usedSheet._was !== y) usedSheet.body.innerHTML = usedSheet._was = y; }
     },
   }) : null;
+  // his steps today, live while he walks on the pad: lib/steps.js on the Mac counts
+  const stepsNow = window.FoxySteps ? window.FoxySteps({ el: () => $$('.stepst'), ask: () => { if (usedTime) usedTime.sync(); } }) : null;
   const openUsed = () => { if (!usedTime) return; usedSheet = sheet({ title: 'Time used', html: window.FoxyUsed.rows(usedTime.view()), onClose: () => { usedSheet = null; } }); usedTime.sync(); };
 
   // ---------- bottom sheets (actions, pickers, the bell) ----------
@@ -981,13 +983,14 @@
     if (!machinesLoop) machinesLoop = loop(fetchMachines, 15000);
     if (!cvLoop) cvLoop = loop(fetchCaptchas, 5000);
     if (!backLoop) backLoop = loop(backToMac, 20000);
-    if (usedTime) { if (!usedLoop) usedLoop = loop(() => usedTime.sync(), 60000); setTimeout(() => usedTime.repaint(), 0); }
+    if (usedTime) { if (!usedLoop) usedLoop = loop(() => usedTime.sync(), 60000); setTimeout(() => { usedTime.repaint(); if (stepsNow) stepsNow.paint(); }, 0); }
     if (!data.hello) api('GET', '/hello').then((h) => { setHello(h); if (notesLoop) notesLoop.kick(); if (machinesLoop) machinesLoop.kick(); if (cvLoop) cvLoop.kick(); }).catch(() => {});
     setTimeout(flushOutbox, 800); // (messages a closed app never got out)
   }
   function stopGlobal() {
     if (usedLoop) { usedLoop.stop(); usedLoop = null; }
     if (usedTime) usedTime.feed({ today: [] });
+    if (stepsNow) stepsNow.feed(null);
     if (sessionsLoop) { sessionsLoop.stop(); sessionsLoop = null; }
     if (notesLoop) { notesLoop.stop(); notesLoop = null; }
     if (machinesLoop) { machinesLoop.stop(); machinesLoop = null; }
@@ -1489,7 +1492,7 @@
     const el = screenEl('sessions', `
       <header class="topbar">
         <div class="brandrow">${I.fox}<h1>FoxyMind</h1>
-          <button class="usedt" data-act="used" aria-label="Time used today" hidden></button>
+          <div class="usedbox"><button class="usedt" data-act="used" aria-label="Time used today" hidden></button><span class="stepst" role="img" hidden></span></div>
           <button class="ibtn bellbtn" data-act="bell" data-feat="notifications" aria-label="Notifications">${I.bell}<i></i></button>
           <button class="ibtn" data-act="smore" data-feat="reopen machines" aria-label="More">${I.more}</button>
         </div>
@@ -2554,6 +2557,8 @@
     chatScroll.addEventListener('scroll', () => { atBottom = nearBottom(chatScroll); if (atBottom) newPill.hidden = true; paintJump(); }, { passive: true });
 
     // ----- ↑ ↓ jump between my own prompts (like the Mac's scroll-jump), shown while scrolled up -----
+    // (messages another Claude or FoxyMind typed into the chat are never a stop; the same list as RV_PEER_RE on the Mac, owner 27 Dec 2026)
+    const PEER_RE = /^\s*(?:(?:Another Claude session sent a message:\s*)?<(?:cross-session|agent|teammate)-message[\s>]|\[Passed on by Claude\b|Note from another Claude\b|FoxyMind here:|FoxyMind restarted on |This session was moved from |continue\. (?:[^.]{0,80}\bstopped (?:these|this) background agents?|Resume the stopped background agents|SendMessage to resume stopped agents|Rerun stopped commands|Codex held this job|(?:A|\d+) background commands? (?:(?:was|were) )?stopped))/;
     const jumpEl = $('.jump', el);
     const topPad = () => parseFloat(getComputedStyle(chatScroll).paddingTop) || 0;
     function paintJump() {
@@ -2568,7 +2573,7 @@
       const viewTop = chatScroll.scrollTop + tp;
       // (Claude's last reply is a stop too: ↑ first goes to its start, then to my last prompt, as on the Mac; owner 27 Dec 2026)
       const said = $$('.msg.assistant', chatEl).pop();
-      const users = $$('.msg.user, .msg.assistant', chatEl).filter((n) => n === said || n.classList.contains('user')).map((n) => n.closest('.it') || n);
+      const users = $$('.msg.user, .msg.assistant', chatEl).filter((n) => n === said || (n.classList.contains('user') && !PEER_RE.test(n.textContent))).map((n) => n.closest('.it') || n);
       const pos = (n) => n.offsetTop - tp - 10;
       let target = null;
       if (b.dataset.act === 'jup') { for (const n of users) if (n.offsetTop < viewTop - 14) target = n; }

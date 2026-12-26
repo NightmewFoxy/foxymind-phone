@@ -57,7 +57,19 @@ body.kb { --sab: 0px; }
 .usedt { flex: none; min-height: 44px; padding: 0 8px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-3); }
 .usedt.live { color: var(--text); }
 .usedt:active { opacity: .55; }
-.usedt[hidden] { display: none; }
+.usedt[hidden], .stepst[hidden] { display: none; }
+.usedbox { flex: none; display: flex; align-items: center; }
+.stepst { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; font-size: 16px; font-weight: 600; color: var(--text-3); white-space: nowrap; }
+.stepst b { font-weight: inherit; font-variant-numeric: tabular-nums; }
+.stepst svg { width: 16px; height: 16px; }
+.stepst.live { color: var(--text); }
+/* a phone has no room for both in one line: the steps go under the time */
+@media (max-width: 600px) {
+  .usedbox { flex-direction: column; align-items: flex-end; justify-content: center; }
+  .usedbox:has(.stepst:not([hidden])) .usedt { min-height: 26px; }
+  .stepst { font-size: 14px; line-height: 18px; }
+  .stepst svg { width: 14px; height: 14px; }
+}
 .used-big { padding: 0 20px; font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
 .used-sub:last-child { padding-bottom: 24px !important; }
 .used-sub { padding: 2px 20px 0; font-size: 14px; color: var(--text-3); }
