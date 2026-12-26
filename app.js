@@ -503,6 +503,19 @@
     setTimeout(out, opt && opt.action ? 6500 : kind === 'err' ? 3800 : 2200);
   }
 
+  // ---------- the time he used FoxyMind today, every device together (owner 27 Dec 2026): used.js counts, lib/used.js on the computers keeps it ----------
+  let usedSheet = null;
+  const usedTime = window.FoxyUsed ? window.FoxyUsed({
+    dev: isIOS ? 'iphone' : /Android/i.test(navigator.userAgent) ? 'android' : /Tesla|X11|Linux/i.test(navigator.userAgent) ? 'tesla' : 'web',
+    busy: () => !!(mic && mic.onPcm) || sayer.state() === 'on',
+    send: async (m) => { if (!store.token || !has('used')) return false; const r = await api('POST', '/used', m, { timeout: 10000, keepalive: document.hidden }); usedTime.feed(r); return true; },
+    paint: (v) => {
+      const x = window.FoxyUsed.clock(v.ms); $$('.usedt').forEach((b) => { b.hidden = !has('used'); if (b.textContent !== x) b.textContent = x; b.classList.toggle('live', v.live); });
+      if (usedSheet) { const y = window.FoxyUsed.rows(v); if (usedSheet._was !== y) usedSheet.body.innerHTML = usedSheet._was = y; }
+    },
+  }) : null;
+  const openUsed = () => { if (!usedTime) return; usedSheet = sheet({ title: 'Time used', html: window.FoxyUsed.rows(usedTime.view()), onClose: () => { usedSheet = null; } }); usedTime.sync(); };
+
   // ---------- bottom sheets (actions, pickers, the bell) ----------
   // sheet({ title, sub, html, onClick(e, sh), onClose }) → { el, body, set(title, html, sub), close() }
   let curSheet = null;
@@ -612,6 +625,7 @@
     paintConn();
     paintFeatures();
     if (view && view.onHello) view.onHello();
+    if (usedTime) usedTime.sync();
   }
 
   async function copyText(text) {
@@ -960,16 +974,20 @@
     const n = (data.notes && data.notes.unread) || 0;
     $$('.bellbtn').forEach((b) => { b.classList.toggle('unread', n > 0); b.setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications'); });
   }
+  let usedLoop = null;
   function startGlobal() {
     if (!sessionsLoop) sessionsLoop = loop(fetchSessions, 3000);
     if (!notesLoop) notesLoop = loop(fetchNotes, 20000);
     if (!machinesLoop) machinesLoop = loop(fetchMachines, 15000);
     if (!cvLoop) cvLoop = loop(fetchCaptchas, 5000);
     if (!backLoop) backLoop = loop(backToMac, 20000);
+    if (usedTime) { if (!usedLoop) usedLoop = loop(() => usedTime.sync(), 60000); setTimeout(() => usedTime.repaint(), 0); }
     if (!data.hello) api('GET', '/hello').then((h) => { setHello(h); if (notesLoop) notesLoop.kick(); if (machinesLoop) machinesLoop.kick(); if (cvLoop) cvLoop.kick(); }).catch(() => {});
     setTimeout(flushOutbox, 800); // (messages a closed app never got out)
   }
   function stopGlobal() {
+    if (usedLoop) { usedLoop.stop(); usedLoop = null; }
+    if (usedTime) usedTime.feed({ today: [] });
     if (sessionsLoop) { sessionsLoop.stop(); sessionsLoop = null; }
     if (notesLoop) { notesLoop.stop(); notesLoop = null; }
     if (machinesLoop) { machinesLoop.stop(); machinesLoop = null; }
@@ -1471,6 +1489,7 @@
     const el = screenEl('sessions', `
       <header class="topbar">
         <div class="brandrow">${I.fox}<h1>FoxyMind</h1>
+          <button class="usedt" data-act="used" aria-label="Time used today" hidden></button>
           <button class="ibtn bellbtn" data-act="bell" data-feat="notifications" aria-label="Notifications">${I.bell}<i></i></button>
           <button class="ibtn" data-act="smore" data-feat="reopen machines" aria-label="More">${I.more}</button>
         </div>
@@ -1588,6 +1607,7 @@
       else if (act === 'fclosed') { fOld = !fOld; runFind(query); }
       else if (act === 'bell') openBell();
       else if (act === 'answers') openAnswers();
+      else if (act === 'used') openUsed();
       else if (act === 'smore') openSessionsMore();
       else if (act === 'pcwake') wakePc(b);
       else if (act === 'mvstop') stopMoving(b);

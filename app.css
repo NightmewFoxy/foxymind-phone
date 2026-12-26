@@ -54,6 +54,17 @@ body.kb { --sab: 0px; }
 .brandrow { display: flex; align-items: center; gap: 6px; padding: 6px 6px 0 16px; min-height: 52px; }
 .brandrow .fox { width: 26px; height: 26px; margin-right: 4px; }
 .brandrow h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usedt { flex: none; min-height: 44px; padding: 0 8px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.usedt.live { color: var(--text); }
+.usedt:active { opacity: .55; }
+.usedt[hidden] { display: none; }
+.used-big { padding: 0 20px; font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.used-sub:last-child { padding-bottom: 24px !important; }
+.used-sub { padding: 2px 20px 0; font-size: 14px; color: var(--text-3); }
+.used-list { margin: 14px 20px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.used-list:last-child { padding-bottom: 20px; }
+.used-row { display: flex; justify-content: space-between; padding: 7px 0; font-size: 17px; color: var(--text-2); }
+.used-row b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .brandrow > .connpill:last-child { margin-right: 10px; }
 .subrow { display: flex; align-items: center; gap: 14px; padding: 0 16px 8px; font-size: 14px; color: var(--text-2); min-height: 30px; }
 .subrow .counts, .subrow .uat { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; color: var(--text-3); font-size: 13.5px; white-space: nowrap; overflow: hidden; }
