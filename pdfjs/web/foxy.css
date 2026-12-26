@@ -1,0 +1,3 @@
+/* FoxyMind: the viewer keeps pages, search, contents and zoom; opening, saving and drawing tools are out (the ↗ button opens the file in its app) */
+#editorModeButtons, #editorModeSeparator, #printButton, #downloadButton, #secondaryOpenFile, #secondaryPrint, #secondaryDownload, #viewBookmark, #viewBookmarkSeparator, #presentationMode { display: none !important; }
+body { background-color: #000 !important; }

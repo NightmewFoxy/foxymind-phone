@@ -1774,7 +1774,7 @@
     let run = [];
     const flush = () => {
       if (!run.length) return;
-      const chips = run.map((t) => `<div class="chip">${toolIcon(t.name)}<span class="n">${esc(t.name || 'Tool')}</span>${t.summary ? `<span class="s">${esc(t.summary)}</span>` : ''}</div>`).join('');
+      const chips = run.map((t) => `<div class="chip">${toolIcon(t.name)}<span class="n">${esc(t.name || 'Tool')}</span>${t.summary ? `<span class="s"${t.path ? ` data-path="${esc(t.path)}"` : ''}>${/^https?:\/\//i.test(t.url || '') ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.summary)}</a>` : esc(t.summary)}</span>` : ''}</div>`).join('');
       if (run.length <= 3) out += `<div class="tools">${chips}</div>`;
       else {
         const tally = {};
@@ -1830,7 +1830,7 @@
     }
     return out;
   }
-  const textNodes = (root) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('a, button, .chip, .tsep, .sentf') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) }); const l = []; while (w.nextNode()) l.push(w.currentNode); return l; };
+  const textNodes = (root) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('a, button, .chip .n, .chip [data-path], .tsep, .sentf, details:not([open]) .chip') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) }); const l = []; while (w.nextNode()) l.push(w.currentNode); return l; };
   // [start, end, make()] pieces of one text node become links, last first
   function wrapIn(node, spots) {
     for (const [a, z, make] of spots.sort((x, y) => y[0] - x[0])) { const mid = node.splitText(a); mid.splitText(z - a); const el = make(); mid.replaceWith(el); el.append(mid); }
@@ -1843,30 +1843,90 @@
       const hits = namesIn(pre + n.data + pre, from); if (hits.length) wrapIn(n, hits.map(([a, z, name]) => [a - pre.length, z - pre.length, () => linkEl({ sess: name })]));
     }
   }
+  // Web addresses everywhere, also typed without https:// (public/app.js BARE_URL_RE; a bare name only with the common endings or a path)
+  const URL_RE = /https?:\/\/[^\s<>"'`]+|(^|[^\w@.\/:\\-])((?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|app|co|my|sg|me|tv|gg|xyz|info|biz|shop|store|link)(?:\.[a-z]{2})?)(?![\w-]|\.\w)(\/[^\s<>"'`)\]]*)?/gi;
+  function linkUrls(it) {
+    for (const n of textNodes(it)) {
+      const spots = [];
+      for (const m of n.data.matchAll(URL_RE)) {
+        const pre = m[2] ? m[1].length : 0; let u = m[0].slice(pre).replace(/[.,;:!?'"*]+$/, ''); while (/[)\]}]$/.test(u) && !/[([{]/.test(u)) u = u.slice(0, -1).replace(/[.,;:!?]+$/, '');
+        if (m[2] && !m[3] && !/^www\.|\.(com|net|org)(\.[a-z]{2})?$/i.test(m[2])) continue;
+        const href = m[2] ? `https://${u}` : u; const a = m.index + pre;
+        spots.push([a, a + u.length, () => { const l = document.createElement('a'); l.href = href; l.target = '_blank'; l.rel = 'noopener noreferrer'; return l; }]);
+      }
+      if (spots.length) wrapIn(n, spots);
+    }
+  }
+  // Asked once per line (the terminal is drawn again every second). A file that isn't there yet is asked for again after a minute.
+  const lineLinks = new Map();
+  async function askLinks(id, lines) {
+    const now = Date.now(); const key = (l) => `${id}\n${l}`; const want = [...new Set(lines)].filter((l) => { const c = lineLinks.get(key(l)); return !c || now - c.at > (c.links.length ? 6 * 3600e3 : 60e3); });
+    for (let i = 0; i < want.length; i += 40) {
+      const part = want.slice(i, i + 40); const r = await api('POST', `/sessions/${encodeURIComponent(id)}/links`, { texts: part }, { timeout: 60000 });
+      part.forEach((l, k) => { lineLinks.delete(key(l)); lineLinks.set(key(l), { at: Date.now(), links: r.links[k] || [] }); });
+    }
+    const out = lines.map((l) => (lineLinks.get(key(l)) || { links: [] }).links); while (lineLinks.size > 3000) lineLinks.delete(lineLinks.keys().next().value); return out;
+  }
+  const FILE_URL = /file:\/\/\/?[^\s<>"'`)\]]+/gi;
   const PATHISH = /[/\\~]|\.\w/;
   async function linkFiles(it, id) {
     if (it._files || !has('openfile')) return; it._files = true; const rows = [];
-    for (const n of textNodes(it)) { let at = 0; for (const line of n.data.split('\n')) { if (line.length < 2000 && PATHISH.test(line.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, ' '))) rows.push({ n, at, line }); at += line.length + 1; } }
+    for (const n of textNodes(it)) { let at = 0; for (const line of n.data.split('\n')) { if (line.length < 2000) {
+      for (const m of line.matchAll(FILE_URL)) { let f = m[0].slice(7); try { f = decodeURIComponent(f); } catch (e) { /* (as written) */ } rows.push({ n, at: at + m.index, len: m[0].length, line: f.replace(/^\/(?=[A-Za-z]:)/, '') }); }
+      const rest = line.replace(FILE_URL, (x) => ' '.repeat(x.length)); if (PATHISH.test(rest.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, ' '))) rows.push({ n, at, line: rest }); } at += line.length + 1; } }
+    if (has('opens')) for (const c of it.querySelectorAll('.chip .s[data-path]')) if (!c.firstElementChild && !c.closest('details:not([open])')) rows.push({ c, line: c.dataset.path });
     for (const f of it.querySelectorAll('.sentf')) if (!f.firstElementChild) rows.push({ f, line: f.dataset.path });
     if (!rows.length) return;
     try {
       const by = new Map();
-      for (let i = 0; i < rows.length; i += 40) {
-        const part = rows.slice(i, i + 40); const r = await api('POST', `/sessions/${encodeURIComponent(id)}/links`, { texts: part.map((x) => x.line) }, { timeout: 60000 });
-        part.forEach((x, k) => { for (const l of r.links[k] || []) {
-          if (x.f) { if (!x.f.firstElementChild) { const a = linkEl({ file: l.f, name: l.name, path: x.line }); a.textContent = l.name; x.f.replaceChildren(a); } continue; }
-          if (!by.has(x.n)) by.set(x.n, []); by.get(x.n).push([x.at + l.s, x.at + l.e, () => linkEl({ file: l.f, name: l.name })]); } });
+      const got = await askLinks(id, rows.map((x) => x.line));
+      {
+        rows.forEach((x, k) => { for (const l of got[k]) {
+          if (x.c) { if (!x.c.firstElementChild) { const a = linkEl({ file: l.f, name: l.name, path: x.line }); a.textContent = x.c.textContent; x.c.replaceChildren(a); } continue; }
+          if (x.f) { if (!x.f.firstElementChild) { const a = linkEl({ file: l.f, name: l.name, path: x.line, ...(l.dir ? { dir: 1 } : {}) }); a.textContent = x.f.textContent || l.name; x.f.replaceChildren(a); } continue; }
+          if (!by.has(x.n)) by.set(x.n, []); const s = by.get(x.n); const a = x.len ? x.at : x.at + l.s; const z = x.len ? x.at + x.len : x.at + l.e; if (!s.some((y) => a < y[1] && y[0] < z)) s.push([a, z, () => linkEl({ file: l.f, name: l.name, ...(x.len ? { path: x.line } : {}), ...(l.dir ? { dir: 1 } : {}) })]); if (x.len) break; } });
       }
       // (a session's name linked meanwhile cut the text: looked at again at the next draw)
       for (const [n, spots] of by) { if (n.isConnected && spots.every((s) => s[1] <= n.data.length)) wrapIn(n, spots); else it._files = false; }
     } catch (e) { it._files = false; }
   }
   const kb = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
-  async function openFile(a, id) {
+  // Two fingers make a picture bigger, one moves it, two taps = 3x there and back (the window's mediaZoom)
+  function picZoom(box, img) {
+    let z = 1; let x = 0; let y = 0; const pts = new Map(); let last = null; let tapAt = 0; let tapX = 0; let tapY = 0; let moved = 0;
+    const put = () => {
+      const W = box.clientWidth; const H = box.clientHeight; const l = img.offsetLeft - box.offsetLeft; const t = img.offsetTop - box.offsetTop; const w = img.offsetWidth; const h = img.offsetHeight;
+      const fit = (p, L, len, room) => (len * z <= room ? (room - len * z) / 2 - L : Math.min(-L, Math.max(room - len * z - L, p)));
+      if (z <= 1.01) { z = 1; x = 0; y = 0; } else { x = fit(x, l, w, W); y = fit(y, t, h, H); }
+      img.style.transform = z === 1 ? '' : `translate(${x}px, ${y}px) scale(${z})`;
+    };
+    const at = (nz, cx, cy) => { const r = img.getBoundingClientRect(); const px = cx - r.left; const py = cy - r.top; nz = Math.min(10, Math.max(1, nz)); x -= px * (nz / z - 1); y -= py * (nz / z - 1); z = nz; put(); };
+    const mid = () => { const l = [...pts.values()]; return l.length > 1 ? { x: (l[0].x + l[1].x) / 2, y: (l[0].y + l[1].y) / 2, d: Math.hypot(l[0].x - l[1].x, l[0].y - l[1].y) || 1 } : { ...l[0], d: 0 }; };
+    img.style.transformOrigin = '0 0'; box.style.touchAction = 'none'; box.style.overflow = 'hidden';
+    box.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 1) moved = 0; last = mid(); try { box.setPointerCapture(e.pointerId); } catch (err) { /* (gone already) */ } });
+    box.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); const m = mid(); moved += Math.hypot(m.x - last.x, m.y - last.y) + (pts.size > 1 ? 20 : 0);
+      if (z > 1) { x += m.x - last.x; y += m.y - last.y; } if (m.d && last.d) at(z * m.d / last.d, m.x, m.y); else put(); last = m;
+    });
+    const up = (e) => {
+      if (!pts.delete(e.pointerId)) return; if (pts.size) { last = mid(); return; } if (e.type !== 'pointerup' || moved > 12) return;
+      if (e.timeStamp - tapAt < 320 && Math.hypot(e.clientX - tapX, e.clientY - tapY) < 40) { tapAt = 0; at(z > 1 ? 1 : 3, e.clientX, e.clientY); } else { tapAt = e.timeStamp; tapX = e.clientX; tapY = e.clientY; }
+    };
+    box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+  }
+  // back: opened from a folder's list, whose arrow goes back to it
+  async function openFile(a, id, back) {
+    if (a.dataset.pic) { // (a picture he sent: its file is taken out of the chat first)
+      if (a._busy) return; a._busy = true;
+      try { const r = await api('GET', `/sessions/${encodeURIComponent(id)}/sentpic?n=${a.dataset.pic}&b=${encodeURIComponent(a.dataset.b || '')}&a=${encodeURIComponent(a.dataset.a || '')}`, undefined, { timeout: 40000 }); openFile(linkEl({ file: r.f, name: r.name, path: r.path }), id); } catch (e) { toast(e.offline ? 'Can\'t reach your computers' : e.message); }
+      a._busy = false; return;
+    }
     const name = a.dataset.name || a.textContent; const base = `/sessions/${encodeURIComponent(id)}`; let url = null; let shut = false; let file = null; let vid = null; let from = null;
     const sh = sheet({ title: name, cls: 'full fileview', html: '<div class="empty">Opening…</div>', headRight: `<button type="button" class="btn-sm" data-act="fshare" hidden>Share</button><button type="button" class="ibtn" data-act="fclose" aria-label="Close">${I.close}</button>`,
       onClose: () => { shut = true; if (vid) { vid.pause(); vid.removeAttribute('src'); vid.load(); } if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); },
-      onClick: (e) => { if (e.target.closest('[data-act="fclose"]')) sh.close(); else { const s = e.target.closest('[data-act="fshare"]'); if (s) { if (file) navigator.share({ files: [file] }).catch(() => {}); else if (vid) getFile(s); } } } });
+      onClick: (e) => { const go2 = e.target.closest('.sbody a.tapto'); if (go2) { e.preventDefault(); if (go2.dataset.file) openFile(go2, id, () => openFile(a, id, back)); } else if (e.target.closest('[data-act="sback"]')) { if (back) back(); } else if (e.target.closest('[data-act="fclose"]')) sh.close(); else { const s = e.target.closest('[data-act="fshare"]'); if (s) { if (file) navigator.share({ files: [file] }).catch(() => {}); else if (vid || far) getFile(s); } } } });
+    let far = false; if (back) sh.set(name, null, '', true);
+    const canShare = (v) => { if (!navigator.canShare || (v.size && v.size > 150e6)) return false; far = true; const s = $('[data-act="fshare"]', sh.el); s.hidden = false; if (v.size) s.title = kb(v.size); return true; }; // (fetched whole only when he taps it)
     const toFile = (b) => { try { file = new File([b], name, { type: b.type || 'application/octet-stream' }); if (!(navigator.canShare && navigator.canShare({ files: [file] }))) file = null; } catch (e) { file = null; } return file; };
     // (a video is only fetched whole when he wants to share it: then one more tap, iOS opens Share only from a tap)
     async function getFile(s) {
@@ -1900,14 +1960,32 @@
         if (navigator.canShare && (!v.size || v.size < 150e6)) { const s = $('[data-act="fshare"]', sh.el); s.hidden = false; if (v.size) s.title = kb(v.size); }
         return;
       }
-      if (shut) return; if (v.kind === 'none') { sh.body.innerHTML = '<div class="empty">This kind of file can\'t be shown here</div>'; return; }
-      const b = await api('GET', `${base}/filebytes${q()}`, undefined, { blob: true, timeout: 180000 }); if (shut) return;
+      if (shut) return;
+      if (v.kind === 'folder') {
+        const l = document.createElement('div'); l.className = 'fv-folder';
+        for (const i of v.items) { const r = linkEl({ file: i.f, name: i.name, path: i.path, ...(i.dir ? { dir: 1 } : {}) }); r.innerHTML = `<span>${esc(i.name)}</span><small>${i.dir ? '›' : kb(i.size)}</small>`; l.append(r); }
+        if (v.more || !v.items.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = v.more ? `and ${v.more} more` : 'This folder is empty'; l.append(d); }
+        sh.body.replaceChildren(l); return;
+      }
+      if (v.kind === 'none') { sh.body.innerHTML = `<div class="empty"><b>${v.size ? esc(kb(v.size)) : 'Can\'t be shown here'}</b>${canShare(v) ? 'Tap Share to save it or open it in another app' : 'This kind of file can\'t be shown here'}</div>`; return; }
+      if (v.page) { const f = document.createElement('iframe'); f.title = name; f.className = 'fv-html'; f.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms'); f.src = `${from}/phone/api${v.page}`; sh.body.replaceChildren(f); canShare(v); return; }
+      if (v.doc) { // (a PDF: every page, zoom and search; it arrives in parts)
+        const f = document.createElement('iframe'); f.title = name; f.className = 'fv-pdf'; canShare(v);
+        f.addEventListener('load', async () => { try { const P = f.contentWindow.PDFViewerApplication; await P.initializedPromise; if (!shut) await P.open({ url: `${from}/phone/api${v.doc}`, rangeChunkSize: 524288 }); f.dataset.ok = '1'; } catch (e) { if (!shut) sh.body.innerHTML = '<div class="empty">That PDF didn\'t open. Close it and tap it again.</div>'; } }, { once: true });
+        f.src = './pdfjs/web/viewer.html?file='; sh.body.replaceChildren(f); return;
+      }
+      const cut = v.kind === 'text' && v.size > 500000;
+      const b = await api('GET', `${base}/filebytes${q()}${v.kind === 'text' ? '&part=1' : ''}`, undefined, { blob: true, timeout: 180000 }); if (shut) return;
       url = URL.createObjectURL(b); let el;
-      if (v.kind === 'img') { el = document.createElement('img'); el.src = url; el.alt = name; }
+      if (v.kind === 'img') { el = document.createElement('img'); el.src = url; el.alt = name; el.draggable = false; el.addEventListener('error', () => { if (!shut) sh.body.innerHTML = '<div class="empty">This picture can\'t be shown here. Tap Share to open it in another app.</div>'; }); picZoom(sh.body, el); }
       else if (v.kind === 'video' || v.kind === 'audio') { el = document.createElement(v.kind); el.controls = true; el.playsInline = true; el.src = url; }
-      else if (v.kind === 'text') { el = document.createElement('pre'); const t = await b.text(); el.textContent = t.length > 400000 ? `${t.slice(0, 400000)}\n…` : t; }
+      else if (v.kind === 'text') {
+        const t = await b.text(); const md = /\.(md|markdown)$/i.test(name) && !cut; el = document.createElement(md ? 'div' : 'pre');
+        if (md) el.innerHTML = window.md.render(t); else el.textContent = cut || t.length > 500000 ? `${t.slice(0, 500000)}\n\n… (the beginning only: Share has all of it)` : t;
+        if (t.length < 60000) { linkUrls(el); linkFiles(el, id); }
+      }
       else { el = document.createElement('iframe'); el.title = name; if (v.kind === 'html') { el.setAttribute('sandbox', 'allow-scripts'); el.srcdoc = await b.text(); } else el.src = url; }
-      sh.body.replaceChildren(el); el.className = `fv-${v.kind}`;
+      sh.body.replaceChildren(el); el.className = el.tagName === 'DIV' ? 'md fv-md' : `fv-${v.kind}`; if (cut) { canShare(v); return; }
       try { file = new File([b], name, { type: b.type || 'application/octet-stream' }); if (navigator.canShare && navigator.canShare({ files: [file] })) { const s = $('[data-act="fshare"]', sh.el); s.hidden = false; s.title = kb(b.size); } } catch (e) { /* (no sharing in this browser) */ }
     } catch (e) { if (!shut) sh.body.innerHTML = `<div class="empty">${esc(e.offline ? 'Can\'t reach your computers' : e.message)}</div>`; }
   }
@@ -1998,6 +2076,13 @@
 
   const replyText = new Map(); // hash -> a reply's whole text, for its Copy button
   const replySay = new Map(); // the same hash -> what the speaker button reads of it
+  // (his own message: the files and pictures he sent open again)
+  function userHtml(m) {
+    const fl = m.files || []; const pics = m.pics || []; if (!has('opens') || !(fl.length || pics.length)) return esc(m.text || '');
+    const t = String(m.text || '').split('\n').filter((l) => !(fl.length && /^(📎 .*|\[\d+ videos?\])$/.test(l)) && l !== `[${pics.length} image${pics.length > 1 ? 's' : ''}]`).join('\n').trim();
+    return esc(t) + (pics.length ? `<div class="sentp">${pics.map((x) => `<a class="tapto" role="link" data-pic="${Number(x.n)}" data-b="${esc(x.b || '')}" data-a="${esc(x.a || '')}">Image ${Number(x.n)}</a>`).join('')}</div>` : '')
+      + fl.map((f) => { const n = String(f).split(/[\\/]/).pop(); return `<div class="sentf" data-path="${esc(f)}">${esc(/^photo-list-/.test(n) ? 'All the photos' : n)}</div>`; }).join('');
+  }
   function messageItems(messages) {
     const items = [];
     let lastAt = 0;
@@ -2008,7 +2093,7 @@
       }
       if (m.at) lastAt = m.at;
       let html = '';
-      if (m.role === 'user') html = `<div class="msg user">${esc(m.text || '')}</div>`;
+      if (m.role === 'user') html = `<div class="msg user">${userHtml(m)}</div>`;
       else if (m.role === 'assistant') {
         const inner = renderParts(m.parts);
         if (!inner) continue;
@@ -2616,7 +2701,8 @@
       }).concat(boxItem);
     }
     // Names and files become links once their message is on screen (a long chat asks for nothing it doesn't show)
-    const seenIts = new Set(); const seeIt = (n) => { linkNames(n, id); linkFiles(n, id); };
+    const seenIts = new Set(); const seeIt = (n) => { if (!n._urls) { n._urls = true; linkUrls(n); } linkNames(n, id); linkFiles(n, id); };
+    chatEl.addEventListener('toggle', (e) => { const n = e.target.open && [...chatEl.children].find((x) => x.contains(e.target)); if (n) { n._urls = n._files = false; n._names = null; seeIt(n); } }, true); // (its steps are looked at when he opens them)
     const itsIo = window.IntersectionObserver ? new IntersectionObserver((l) => { for (const e of l) { if (e.isIntersecting) { seenIts.add(e.target); seeIt(e.target); } else seenIts.delete(e.target); } }, { root: chatScroll, rootMargin: '300px 0px' }) : null;
     function linkUp() {
       for (const n of seenIts) if (!n.isConnected) { seenIts.delete(n); if (itsIo) itsIo.unobserve(n); }
@@ -2669,7 +2755,7 @@
     chatEl.addEventListener('click', async (e) => {
       const tl = e.target.closest('a.tapto');
       if (tl) {
-        e.preventDefault(); if (tl.dataset.file) { openFile(tl, id); return; }
+        e.preventDefault(); if (tl.dataset.file || tl.dataset.pic) { openFile(tl, id); return; }
         const s = nameTo(tl.dataset.sess, id); if (s) go(`#/s/${encodeURIComponent(s.id)}`, 'push'); else toast('That session is closed'); return;
       }
       const sb = e.target.closest('[data-act="sendbox"]');
@@ -2697,6 +2783,7 @@
     });
 
     // ----- screen -----
+    term.addEventListener('click', (e) => { const tl = e.target.closest('a.tapto'); if (tl) { e.preventDefault(); openFile(tl, id); } });
     async function fetchScreen() {
       const r = await api('GET', `/sessions/${encodeURIComponent(id)}/screen?lines=80`);
       const text = String(r.text || '').replace(/\s+$/, '');
@@ -2707,7 +2794,7 @@
       if (text !== screen.text || !screen.loaded) {
         const wasBottom = screenAtBottom || !screen.loaded;
         screen.text = text;
-        term.textContent = shown(text);
+        term.textContent = shown(text); term._files = false; linkUrls(term); linkFiles(term, id);
         screen.loaded = true;
         if (wasBottom) screenScroll.scrollTop = screenScroll.scrollHeight;
       }

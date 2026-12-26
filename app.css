@@ -283,6 +283,19 @@ a.tapto { color: var(--accent-text); text-decoration: underline; text-decoration
 .fileview .fv-video { width: 100%; height: 100%; background: #000; }
 .sentf { margin: 8px 0; padding: 12px 14px; border-radius: 12px; background: var(--bg-3); color: var(--text-3); overflow-wrap: anywhere; }
 .sentf a.tapto { display: block; margin: -12px -14px; padding: 12px 14px; text-decoration: none; font-weight: 600; }
+.fileview .sbody:has(> .fv-img) { display: flex; align-items: center; justify-content: center; padding: 0; }
+.fileview .sbody:has(> iframe) { padding: 0; overflow: hidden; }
+.fileview .fv-pdf { background: #000; }
+.fv-md { padding: 8px 16px 32px; }
+.fv-folder a.tapto { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 16px; border-bottom: 1px solid var(--line-2); color: var(--text); text-decoration: none; }
+.fv-folder a.tapto span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fv-folder a.tapto small { flex: none; color: var(--text-3); }
+.chip a, .term a { color: inherit; text-decoration: underline; text-decoration-color: rgba(255,154,82,.5); text-underline-offset: 2px; }
+.msg.user a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+.msg.user .sentf { margin: 6px 0 0; background: rgba(127,127,127,.14); white-space: normal; }
+.msg.user .sentf a.tapto { color: var(--text); }
+.sentp { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; white-space: normal; }
+.msg.user .sentp a.tapto { padding: 8px 14px; border-radius: 12px; background: rgba(127,127,127,.14); text-decoration: none; font-weight: 600; }
 .fileview .fv-audio { width: calc(100% - 32px); margin: 24px 16px; }
 .fileview iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .fileview .fv-text { margin: 0; padding: 8px 16px 32px; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
