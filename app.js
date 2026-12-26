@@ -1912,7 +1912,7 @@
     } catch (e) { if (!shut) sh.body.innerHTML = `<div class="empty">${esc(e.offline ? 'Can\'t reach your computers' : e.message)}</div>`; }
   }
 
-  // ---------- the speaker button (owner 27 Dec 2026: "Allow the one tap to read reply from tesla"; wide layout only) ----------
+  // ---------- the speaker button (owner 27 Dec 2026: "Allow the one tap to read reply from tesla"; wide layout, and any window that is not a phone's) ----------
   // A computer makes the sound (lib/say.js: Windows' voice is the natural one, the Mac's own the spare) and it plays while it is
   // still being made. A line that breaks carries on at the same byte. The <audio> is dropped at the end: the car's music comes back.
   const sayer = (() => {
@@ -2076,7 +2076,7 @@
           <label class="cbtn pbtn phbtn" data-act="photo" aria-label="${has('videos') ? 'Add photos or videos' : 'Add photos'}" role="button">${I.photo}<input class="pfile" type="file" accept="${has('videos') ? 'image/*,video/*' : 'image/*'}" multiple></label>
           <label class="cbtn pbtn fbtn" aria-label="Add files" role="button" hidden>${I.clip}<input class="ffile" type="file" multiple></label>
           <textarea class="inbox" rows="1" placeholder="Message" enterkeyhint="enter" autocapitalize="sentences" aria-label="Message"></textarea>
-          <button type="button" class="cbtn saybtn" data-act="say" data-feat="say" aria-label="Read the reply out loud">${I.say}</button>
+          <button type="button" class="cbtn saybtn${isIOS || /Android/i.test(navigator.userAgent) ? '' : ' any'}" data-act="say" data-feat="say" aria-label="Read the reply out loud">${I.say}</button>
           <button class="cbtn micbtn" data-act="mic" aria-label="Talk (Grok mic)">${I.mic}</button>
           <button class="send" data-act="send" aria-label="Send" disabled><span>${I.send}</span></button>
         </div>

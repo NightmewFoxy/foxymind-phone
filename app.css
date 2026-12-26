@@ -391,8 +391,9 @@ details.toolrun .tools { margin: 0 0 4px; border-left: 0; }
 .pbtn input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 .micbtn.on { color: #fff; background: #e5484d; width: 36px; height: 36px; margin: 4px 1px; animation: micpulse 1.4s ease-out infinite; }
 .micbtn.on svg { width: 14px; height: 14px; }
-/* the speaker: reads the reply out loud (wide layout, the Tesla) */
+/* the speaker: reads the reply out loud (the Tesla in any window size, and the wide layout) */
 .saybtn { display: none; }
+.saybtn.any:not(.off) { display: grid; }
 .saybtn.on { color: var(--accent-ink); background: var(--accent); width: 36px; height: 36px; margin: 4px 1px; }
 .saybtn.on svg { width: 14px; height: 14px; }
 @keyframes micpulse { 0% { box-shadow: 0 0 0 0 rgba(229,72,77,.55); } 100% { box-shadow: 0 0 0 12px rgba(229,72,77,0); } }
