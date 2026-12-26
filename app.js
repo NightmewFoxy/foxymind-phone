@@ -3733,14 +3733,19 @@
         }
       });
     }
-    body.addEventListener('click', (e) => { const b = e.target.closest('[data-subfold]'); if (!b) { const r = e.target.closest('a.frow[data-id]'); if (r) { store.subAt = r.dataset.id; save(); } return; } e.preventDefault(); e.stopImmediatePropagation(); const k = b.dataset.subfold; const f = (data.folders || []).find((x) => x.id === k); store.subAt = b.classList.contains('open') ? (f && f.parent) || '' : k; save(); render(); });
+    // Opened sub-folders close again 10 s after his last touch here (owner 27 Dec 2026), as in the Mac's list; not under his finger
+    let subUsed = Date.now(); let subT = null; let down = false; const used = () => { subUsed = Date.now(); };
+    body.addEventListener('touchstart', () => { down = true; used(); }, { passive: true }); for (const k of ['touchend', 'touchcancel']) body.addEventListener(k, (e) => { down = e.touches.length > 0; used(); }, { passive: true }); el.addEventListener('scroll', used, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', used);
+    body.addEventListener('click', (e) => { used(); const b = e.target.closest('[data-subfold]'); if (!b) { const r = e.target.closest('a.frow[data-id]'); if (r) { store.subAt = r.dataset.id; save(); } return; } e.preventDefault(); e.stopImmediatePropagation(); const k = b.dataset.subfold; const f = (data.folders || []).find((x) => x.id === k); store.subAt = b.classList.contains('open') ? (f && f.parent) || '' : k; save(); render(); });
     body.addEventListener('click', (e) => { const a = e.target.closest('a.frow'); if (a) { e.preventDefault(); go(a.getAttribute('href'), 'push'); } });
     holdRename(body, 'a.frow', (a) => heldFolder(a.dataset.id), (s, name) => { folderNamed(s.id, name); render(); if (fl) fl.kick(); }, 'folders');
     el.addEventListener('click', (e) => { if (e.target.closest('[data-act="newfolder"]')) newFolder(); });
     return {
       el,
-      mounted() { unwatch = watchBars(el); paintFeatures(el); render(); fl = loop(fetchFolders, 10000); },
-      destroy() { if (fl) fl.stop(); unwatch(); },
+      mounted() { unwatch = watchBars(el); paintFeatures(el); render(); fl = loop(fetchFolders, 10000); subUsed = Date.now();
+        subT = setInterval(() => { if (!store.subAt || down || curSheet || document.hidden || Date.now() - subUsed < 10000) return; store.subAt = ''; save(); render(); }, 500); },
+      destroy() { clearInterval(subT); document.removeEventListener('visibilitychange', used); if (fl) fl.stop(); unwatch(); },
     };
   }
 
