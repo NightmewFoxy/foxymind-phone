@@ -3908,18 +3908,14 @@
     const d = f.decision;
     if (!d) return 'Now: the week is used up, so it’s an ordinary account again till its weekly reset.';
     if (!d.until || d.until <= Date.now()) return 'Now: moving on to the next step…';
-    const t = when(d.until);
-    if (d.why === 'burn') return `Now: in use, in full, till ${t}.`;
-    if (d.why === 'final') return `Now: in use till the weekly reset (${t}): everything left of the week gets used.`;
-    if (d.why === 'last') return `Now: in use till ${t}: the last ${f.last} min of this 5-hour use up the rest of it.`;
-    if (d.why === 'start') return `Now: in use for the first ${f.start}% of this 5-hour, then held till ${t}.`;
-    if (d.why === 'kick') return `Now: held till ${t}; one tiny message starts a 5-hour so it resets in the last 2 hours.`;
-    if (d.why === 'extra' || d.why === 'late') return `Now: in use to start a new 5-hour (${f.start}% of it): the end of the week alone can’t use up what’s left.`;
-    return `Now: held till ${t}.`;
+    const left = d.weekLeft == null ? '' : `${d.weekLeft}% left`;
+    if (d.why === 'pace') return `Now: used first${left ? `, ${left}` : ''}.`;
+    if (d.why === 'even') return `Now: on pace${left ? `, ${left}` : ''}.`;
+    return `Now: till ${when(d.until)}.`; // (a Mac on an older build)
   }
   function ruleTag(a) {
     const f = a.finish;
-    if (f && f.on) { const d = f.decision; const use = d && /^(burn|final|last|start|extra|late)$/.test(d.why || ''); return `<span class="utag fin${use ? '' : ' dim'}" title="Finishing the week">⚑ ${d && d.until > Date.now() ? `${use ? 'in use' : 'holds'} till ${esc(when(d.until))}` : 'finishing week'}</span>`; }
+    if (f && f.on) { const d = f.decision; const use = d && d.why === 'pace'; return `<span class="utag fin${use ? '' : ' dim'}" title="Finishing the week">⚑ ${use ? 'used first' : d && d.why === 'even' ? 'on pace' : 'finishing week'}</span>`; }
     const r = a.rule; if (!r) return '';
     if (r.kind === 'ends' && r.at) return `<span class="utag first">using up${a.renewsAt && a.renewsAt - Date.now() < 96 * 3600000 ? '' : ` · ends ${esc(dayOf(r.at))}`}</span>`; // (in the last 4 days the red tag says when)
     if (r.kind === 'now' && r.at) return `<span class="utag first">now till ${esc(when(r.at))}</span>`;
@@ -3977,7 +3973,7 @@
       const fin = a.finish;
       const many = p.provider === 'claude' && p.accounts.length > 1;
       const finBox = has('finish') && many && fin && !a.skipped && (fin.on || fin.can) && canSwitch()
-        ? `<label class="ufin${fin.on ? ' on' : ''}"><span class="ufin-l"><b>Finish the week</b><small>${fin.on ? `Done by ${esc(when(fin.line))}` : 'Use all of it up by the weekly reset'}</small></span><input type="checkbox" class="switch" data-fin="${esc(a.id)}" data-name="${esc(a.name)}"${fin.on ? ' checked' : ''}${busy === `fin:${a.id}` ? ' disabled' : ''}></label>${fin.on ? `<p class="ufin-now">${esc(finishNow(fin))}</p>` : ''}`
+        ? `<label class="ufin${fin.on ? ' on' : ''}"><span class="ufin-l"><b>Finish the week</b><small>${fin.on ? `Done by ${esc(when(fin.line))}` : 'Used up gradually by the weekly reset'}</small></span><input type="checkbox" class="switch" data-fin="${esc(a.id)}" data-name="${esc(a.name)}"${fin.on ? ' checked' : ''}${busy === `fin:${a.id}` ? ' disabled' : ''}></label>${fin.on ? `<p class="ufin-now">${esc(finishNow(fin))}</p>` : ''}`
         : fin && fin.on ? `<p class="ufin-now">Finishing the week. ${esc(finishNow(fin))}</p>` : '';
       const more = isOpen ? `<div class="umore">
           ${a.error ? `<p class="uerr">${esc(a.error)}</p>` : ''}${facts.join('')}${finBox}
