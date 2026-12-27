@@ -24,10 +24,13 @@
   const SAY_NUM = '(?:23|20[\\s-]?3|twenty[\\s-]*three)';
   const SAY_END = new RegExp(`(?:(?:^|[^\\p{L}\\p{N}])send|(?:^|[.!?…]\\s*)(?:sent|cent|sand))[\\s,.-]*${SAY_NUM}[\\s.,!?…]*$`, 'iu');
   const SAY_ANY = new RegExp(`(?:^|[^\\p{L}\\p{N}])send[\\s,.-]*${SAY_NUM}(?![\\p{L}\\p{N}])`, 'iu');
-  function saidSend(t) { // → { go, text without the words }
-    const s = String(t || '').trim(); const m = s.match(SAY_END);
+  // 27 Dec 2026 (owner, in the car, someone talking to him): "… Send 23. 不是讲好了吗?" was not sent. Said as its own sentence it
+  // counts whatever is said after it; that talk is left out. Only live (own), never for a stop by hand.
+  const SAY_OWN = new RegExp(`(?:^|[.!?…。！？]\\s*)send[\\s,.-]*${SAY_NUM}\\s*[.!…。！]\\s*(?=[\\p{L}\\p{N}])`, 'iu');
+  function saidSend(t, own) { // → { go, text without the words }
+    const s = String(t || '').trim(); const m = (own && s.match(SAY_OWN)) || s.match(SAY_END);
     if (!m) return { go: false, text: s };
-    const keep = /^[.!?…]/.test(m[0]) ? m[0][0] : ''; // (the full stop before it belongs to the message)
+    const keep = /^[.!?…。！？]/.test(m[0]) ? m[0][0] : ''; // (the full stop before it belongs to the message)
     return { go: true, text: (s.slice(0, m.index) + keep).replace(/[\s,;:-]+$/, '') };
   }
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -3161,7 +3164,7 @@
     // middle of a sentence never counts as a pause)
     function saySend(r) {
       const now = Date.now(); const gap = r.sayAt ? Math.min(400, now - r.sayAt) : 0; // (one late answer adds 0.4 s at most)
-      if (!saidSend(r.heard).go) { r.sayAt = 0; r.saySum = 0; return; }
+      if (!saidSend(r.heard, true).go) { r.sayAt = 0; r.saySum = 0; return; }
       r.sayAt = now; r.saySum = (r.saySum || 0) + gap;
       if (r.saySum >= SAY_MS) micStop(true);
     }
@@ -3242,7 +3245,7 @@
         return box.value;
       };
       let go = false; // (send it once it is written down)
-      const live = String(r.heard || '').trim(); const heard = saidSend(live).text;
+      const live = String(r.heard || '').trim(); const heard = saidSend(live, said).text;
       const shown = live ? put(heard) : null; // (in the box at once, like F5)
       // Keep listening a moment after the tap (owner 11-12 Oct 2026 on the Tesla: the last word was cut off): a
       // browser hands the sound over late, so the last word is still on its way when the stop is tapped. The tail
@@ -3281,7 +3284,7 @@
         ok = true;
         if (shown != null && box.value !== shown) return; // (typed in the box meanwhile: leave it)
         if (!t && shown == null) { toast('Heard nothing.'); return; }
-        const f = saidSend(t || live); put(f.text);
+        const f = saidSend(t || live, said); put(f.text);
         go = f.go || (!!said && !SAY_ANY.test(t)); // (still in there with words after it: he went on talking, so not sent)
         if (said && !go) toast('Not sent · you kept talking', 'err');
       } catch (e) { if (said && shown != null && box.value === shown) { ok = true; go = true; } // (every word was heard live: send those)
