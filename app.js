@@ -3695,7 +3695,7 @@
         for (let x = up; x; x = x.parent && byId.get(x.parent)) { if (seen.has(x.id)) { up = null; break; } seen.add(x.id); }
         if (up) { if (!kids.has(up.id)) kids.set(up.id, []); kids.get(up.id).push(f); } else tops.push(f);
       }
-      const live = (f) => !!f.open || (kids.get(f.id) || []).some(live); const fixed = (f) => !f.parent && (f.pinned || f.rank); // (Life, then by importance: idle or not)
+      const live = (f) => !!f.open || (kids.get(f.id) || []).some(live); const fixed = (f) => !f.parent && f.pinned; // (Life; then those with a session open, sub-folders' too, owner 28 Dec 2026)
       const order = (l) => [...l.filter(fixed), ...l.filter((f) => !fixed(f) && live(f)), ...l.filter((f) => !fixed(f) && !live(f))]; // (the server's order inside each half)
       const up = new Set(); for (let x = byId.get(store.subAt); x && !up.has(x.id); x = x.parent && byId.get(x.parent)) up.add(x.id);
       const shown = (k, open) => open || (live(k) && !/^🤖/.test(k.name || '')); // (one with a session open always shows, owner 28 Dec 2026)
