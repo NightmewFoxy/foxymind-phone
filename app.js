@@ -3698,12 +3698,13 @@
       const live = (f) => !!f.open || (kids.get(f.id) || []).some(live); const fixed = (f) => !f.parent && (f.pinned || f.rank); // (Life, then by importance: idle or not)
       const order = (l) => [...l.filter(fixed), ...l.filter((f) => !fixed(f) && live(f)), ...l.filter((f) => !fixed(f) && !live(f))]; // (the server's order inside each half)
       const up = new Set(); for (let x = byId.get(store.subAt); x && !up.has(x.id); x = x.parent && byId.get(x.parent)) up.add(x.id);
-      const sum = (f, k) => (f[k] || 0) + (kids.get(f.id) || []).reduce((n, x) => n + sum(x, k), 0); // (hidden sub-folders' waiting chats count on the row you see)
+      const shown = (k, open) => open || (live(k) && !/^🤖/.test(k.name || '')); // (one with a session open always shows, owner 28 Dec 2026)
+      const sum = (f, k) => (f[k] || 0) + (kids.get(f.id) || []).filter((x) => !shown(x, up.has(f.id))).reduce((n, x) => n + sum(x, k), 0); // (hidden sub-folders' waiting chats count on the row you see)
       const tree = (f, d) => {
-        const l = order(kids.get(f.id) || []); const idle = l.length; const open = up.has(f.id); // (up = that folder and its parents)
-        return row(f, d, idle, open) + (open ? l : []).map((k) => tree(k, d + 1)).join('');
+        const l = order(kids.get(f.id) || []); const idle = l.some((k) => !shown(k, false)); const open = up.has(f.id); // (up = that folder and its parents)
+        return row(f, d, idle, open) + l.filter((k) => shown(k, open)).map((k) => tree(k, d + 1)).join('');
       };
-      const row = (f, d, idle, open) => { const blue = open ? f.blue : sum(f, 'blue'), orange = open ? f.orange : sum(f, 'orange'); return `<a class="frow${d ? ' sub' : ''}" style="--d:${Math.min(d, 3)}" data-id="${esc(f.id)}" href="#/f/${encodeURIComponent(f.id)}">
+      const row = (f, d, idle, open) => { const blue = sum(f, 'blue'), orange = sum(f, 'orange'); return `<a class="frow${d ? ' sub' : ''}" style="--d:${Math.min(d, 3)}" data-id="${esc(f.id)}" href="#/f/${encodeURIComponent(f.id)}">
         <span class="ficon">${I.folder}</span>
         <span class="smain"><span class="stitle">${esc(f.name)}</span><span class="ssub"><span class="mtag ${f.machine === 'pc' ? 'pc' : ''}">${esc(f.machineName || (f.machine === 'pc' ? 'Windows' : 'Mac'))}</span><span class="fo">${f.sessions ? `${f.sessions} session${f.sessions === 1 ? '' : 's'}` : 'No open sessions'}</span></span></span>
         <span class="cnts">${blue ? `<span class="cnt blue"><i></i>${blue}</span>` : ''}${orange ? `<span class="cnt orange"><i></i>${orange}</span>` : ''}</span>${idle ? `<button type="button" class="subfold${open ? ' open' : ''}" data-subfold="${esc(f.id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} sub-folders">${I.chev}</button>` : I.chev}</a>`; };
