@@ -3916,6 +3916,7 @@
     if (f.pinned) return 'Now: you picked it with Use, so every session is on it; the plan waits.';
     if (!f.planned) return 'Now: working out the plan…';
     const d = f.decision;
+    if (!d && f.weekly) return 'Now: the week is used up.';
     if (!d) return 'Now: the week is used up, so it’s an ordinary account again till its weekly reset.';
     if (!d.until || d.until <= Date.now()) return 'Now: moving on to the next step…';
     const left = d.weekLeft == null ? '' : `${d.weekLeft}% left`;
@@ -3983,7 +3984,7 @@
       for (const t of rUse) facts.push(`<div class="ufact">${t}</div>`);
       const fin = a.finish;
       const many = p.provider === 'claude' && p.accounts.length > 1;
-      const finBox = has('finish') && many && fin && !a.skipped && (fin.on || fin.can) && canSwitch()
+      const finBox = has('finish') && (many || p.provider === 'codex') && fin && !a.skipped && (fin.on || fin.can) && canSwitch()
         ? `<label class="ufin${fin.on ? ' on' : ''}"><span class="ufin-l"><b>Finish the week</b><small>${fin.on ? `Done by ${esc(when(fin.line))}` : 'Used up gradually by the weekly reset'}</small></span><input type="checkbox" class="switch" data-fin="${esc(a.id)}" data-name="${esc(a.name)}"${fin.on ? ' checked' : ''}${busy === `fin:${a.id}` ? ' disabled' : ''}></label>${fin.on ? `<p class="ufin-now">${esc(finishNow(fin))}</p>` : ''}`
         : fin && fin.on ? `<p class="ufin-now">Finishing the week. ${esc(finishNow(fin))}</p>` : '';
       const sh = a.shared; const shOn = !!(sh && sh.on);
