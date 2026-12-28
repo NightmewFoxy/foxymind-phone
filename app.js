@@ -3903,6 +3903,15 @@
   const USAGE_SECS = { claude: 'Claude', who: 'Who used it', other: 'Other' };
   const usageOrder = () => { const o = (Array.isArray(store.usageOrder) ? store.usageOrder : []).filter((k) => USAGE_SECS[k]); return [...new Set([...o, ...Object.keys(USAGE_SECS)])]; };
   // (the window's finishNowText, from the plan the Mac worked out: lib/finishweek.js decide)
+  function sharedNow(f) {
+    if (f.pinned) return 'You picked it with Use, so every session is on it.';
+    const d = f.decision; if (!d || !d.until) return 'Working out the plan…';
+    const left = d.weekLeft == null ? '' : `, ${d.weekLeft}% left`;
+    if (d.why === 'last') return `Last 5 hours: all of it is used${left}.`;
+    if (d.half) return 'Their half of this 5-hour is left for them.';
+    if (d.why === 'even') return `Paused for them: week on pace${left}.`;
+    return d.why === 'pace' ? `Used first${left}.` : 'Waiting for its first reading.';
+  }
   function finishNow(f) {
     if (f.pinned) return 'Now: you picked it with Use, so every session is on it; the plan waits.';
     if (!f.planned) return 'Now: working out the plan…';
@@ -3915,6 +3924,7 @@
     return `Now: till ${when(d.until)}.`; // (a Mac on an older build)
   }
   function ruleTag(a) {
+    if (a.shared && a.shared.on) { const d = a.shared.decision; const use = d && d.open && !d.half; return `<span class="utag fin${use ? '' : ' dim'}" title="Shared account">shared · ${use ? 'used first' : 'paused'}</span>`; }
     const f = a.finish;
     if (f && f.on) { const d = f.decision; const use = d && d.why === 'pace'; return `<span class="utag fin${use ? '' : ' dim'}" title="Finishing the week">⚑ ${use ? 'used first' : d && d.why === 'even' ? 'on pace' : 'finishing week'}</span>`; }
     const r = a.rule; if (!r) return '';
@@ -3976,8 +3986,11 @@
       const finBox = has('finish') && many && fin && !a.skipped && (fin.on || fin.can) && canSwitch()
         ? `<label class="ufin${fin.on ? ' on' : ''}"><span class="ufin-l"><b>Finish the week</b><small>${fin.on ? `Done by ${esc(when(fin.line))}` : 'Used up gradually by the weekly reset'}</small></span><input type="checkbox" class="switch" data-fin="${esc(a.id)}" data-name="${esc(a.name)}"${fin.on ? ' checked' : ''}${busy === `fin:${a.id}` ? ' disabled' : ''}></label>${fin.on ? `<p class="ufin-now">${esc(finishNow(fin))}</p>` : ''}`
         : fin && fin.on ? `<p class="ufin-now">Finishing the week. ${esc(finishNow(fin))}</p>` : '';
+      const sh = a.shared; const shOn = !!(sh && sh.on);
+      const shBox = has('shared') && many && sh && !a.skipped && (shOn || sh.can) && canSwitch()
+        ? `<label class="ufin${shOn ? ' on' : ''}"><span class="ufin-l"><b>Shared</b><small>${shOn ? esc(sharedNow(sh)) : 'Someone else uses it too: we only take what they leave'}</small></span><input type="checkbox" class="switch" data-shared="${esc(a.id)}" data-name="${esc(a.name)}"${shOn ? ' checked' : ''}${busy === `shared:${a.id}` ? ' disabled' : ''}></label>` : '';
       const more = isOpen ? `<div class="umore">
-          ${a.error ? `<p class="uerr">${esc(a.error)}</p>` : ''}${facts.join('')}${finBox}
+          ${a.error ? `<p class="uerr">${esc(a.error)}</p>` : ''}${facts.join('')}${shBox}${shOn ? '' : finBox}
           <div class="ufoot"><span>${a.updatedAt ? `Updated ${esc(age(a.updatedAt))} ago` : ''}${a.inUse ? ` · ${a.inUse} open session${a.inUse === 1 ? '' : 's'}` : ''}</span>${rbtns}
           <button class="btn-sm${a.skipped ? ' on' : ''}" data-skip="${esc(a.id)}" data-to="${a.skipped ? '0' : '1'}" data-name="${esc(a.name)}">${a.skipped ? 'Use again' : 'Skip'}</button></div></div>`
         : a.skipped || rbtns ? `<div class="umore"><div class="ufoot"><span></span>${rbtns}${a.skipped ? `<button class="btn-sm on" data-skip="${esc(a.id)}" data-to="0" data-name="${esc(a.name)}">Use again</button>` : ''}</div></div>` : '';
@@ -4099,6 +4112,16 @@
       });
     }
     el.addEventListener('change', async (e) => {
+      const si = e.target.closest('[data-shared]');
+      if (si && !busy) {
+        const on = si.checked; const name = si.dataset.name; busy = `shared:${si.dataset.shared}`; si.disabled = true;
+        try {
+          const r = await api('POST', '/usage/shared', { accountId: si.dataset.shared, on }, { timeout: 30000 });
+          if (r.usage) data.usage = r.usage; else await load();
+          toast(on ? `${name}: shared` : `${name}: not shared`);
+        } catch (er) { si.checked = !on; toast(er.offline ? 'Can’t reach your computers' : er.message, 'err'); }
+        busy = null; render(); return;
+      }
       const fi = e.target.closest('[data-fin]');
       if (!fi || busy) return;
       const on = fi.checked; const name = fi.dataset.name;
