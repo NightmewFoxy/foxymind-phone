@@ -4515,6 +4515,7 @@
       const k = Math.min(S.w / r.w, S.h / r.h); const dw = r.w * k; const dh = r.h * k;
       shown.k = k; shown.ox = (S.w - dw) / 2; shown.oy = (S.h - dh) / 2;
       for (const n of [img, canvas]) Object.assign(n.style, { width: `${dw}px`, height: `${dh}px`, left: `${shown.ox}px`, top: `${shown.oy}px` });
+      flowSay();
     }
     const unpinch = () => { img.style.transform = ''; canvas.style.transform = ''; };
     function paint(f) {
@@ -4526,7 +4527,7 @@
           if (!pinch) unpinch();
           img.classList.add('on');
           // (a Chrome tab's pushed pictures are for the drag: a moment after it the sharp asked-for one shows again)
-          if (live && live.kind === 'jpeg' && !finger && Date.now() - upAt > 700) canvas.hidden = true;
+          if (live && live.kind === 'jpeg' && !live.phone && !finger && Date.now() - upAt > 700) canvas.hidden = true;
           if (!canvas.hidden) requestDraw();
           ok();
         };
@@ -4545,7 +4546,8 @@
     // ----- the pushed picture: the part he looks at, onto the canvas (at most once a screen refresh, the newest only) -----
     function picGeo(L) {
       if (!L || !L.pic || !shown || !shown.k || !vp) return null;
-      const fw = L.pic.displayWidth || L.pic.width; const fh = L.pic.displayHeight || L.pic.height;
+      const fw = L.pic.displayWidth || L.pic.width; const fh = L.pic.displayHeight || L.pic.height; const c = L.pic.cut; // (cut: only this part of the page came, for a slow line)
+      if (c) return { sh: shown.region, kx: fw / c.w, ky: fh / c.h };
       return fw && fh ? { sh: shown.region, kx: fw / vp.w, ky: fh / vp.h } : null; // (a pushed picture is the whole page or screen)
     }
     // One part of the pushed picture onto a canvas. Safari (an iPhone) IGNORES the "only this part" numbers of drawImage for a
@@ -4553,6 +4555,7 @@
     // 24 Dec 2026: "taps not accurate on robot check"). The whole picture is drawn instead, moved and sized so that the part
     // fills the box, the rest cut off: right in every browser. Never call drawImage with L.pic any other way.
     function drawPart(c, pic, sx, sy, sw, sh, dx, dy, dw, dh) {
+      if (pic.cut) { sx -= (pic.cut.x * pic.width) / pic.cut.w; sy -= (pic.cut.y * pic.height) / pic.cut.h; }
       if (typeof VideoFrame !== 'function' || !(pic instanceof VideoFrame)) { c.drawImage(pic, sx, sy, sw, sh, dx, dy, dw, dh); return; }
       const a = dw / sw; const b = dh / sh;
       c.save();
@@ -4613,7 +4616,7 @@
       const ka = aw / sh.w; const W = canvas.width, H = canvas.height;
       const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
       const ref = mk(W, H); drawPart(ref.getContext('2d', { alpha: false }), L.pic, sh.x * kx, sh.y * ky, sh.w * kx, sh.h * ky, 0, 0, W, H);
-      pred = { D: PR.start(grayOf(L, sh, kx, ky, aw, ah), aw, ah, (p.x - sh.x) * ka, (p.y - sh.y) * ka, t, { L: lagOf(L.kind) }), aw, ah, ka, W, H, sh: { ...sh }, ref, mask: mk(aw, ah), layer: mk(W, H), maskVer: -1, kind: L.kind, t0: t, late: 0, lateN: 0, cost: 0, looks: 0, look: null, lookedAt: 0, ft: t, yuv: L.kind === 'h264' ? null : false };
+      pred = { D: PR.start(grayOf(L, sh, kx, ky, aw, ah), aw, ah, (p.x - sh.x) * ka, (p.y - sh.y) * ka, t, { L: lagOf(L.phone ? 'h264' : L.kind) }), aw, ah, ka, W, H, sh: { ...sh }, ref, mask: mk(aw, ah), layer: mk(W, H), maskVer: -1, kind: L.phone ? 'h264' : L.kind, t0: t, late: 0, lateN: 0, cost: 0, looks: 0, look: null, lookedAt: 0, ft: t, yuv: L.kind === 'h264' ? null : false };
       drawnAhead = 0;
       return true;
     }
@@ -4747,6 +4750,14 @@
     }
 
     // ----- the live line itself -----
+    // which part he sees and how sharp, said when it changes: a slow line gets only that (lib/captchalive.js pacer).
+    // nov = no video here (the Tesla's browser may have none): a phone check then comes as pictures on the same line
+    let flowSaid = ''; let noVideo = typeof VideoDecoder !== 'function';
+    function flowSay() {
+      if (!liveOn()) return; const r = shown && shown.k ? shown.region : null;
+      const o = { t: 'flow', ...(r ? { part: { x: r.x, y: r.y, w: r.w, h: r.h }, px: Math.round(Math.min(1400, r.w * shown.k * Math.min(2, window.devicePixelRatio || 1))) } : {}), ...(noVideo ? { nov: 1 } : {}) };
+      const k = JSON.stringify(o); if (k !== flowSaid && liveSay(o)) flowSaid = k;
+    }
     const liveOn = () => !!(live && live.ws.readyState === 1 && live.kind);
     const liveSay = (o) => { if (!liveOn()) return false; try { live.ws.send(JSON.stringify(o)); return true; } catch { return false; } };
     // Ends it and gives back the decoder and pictures. A finger already down on it is let go by the computer (it sees the
@@ -4768,7 +4779,9 @@
       closeLive();
       if (alive && status === 'open' && !liveOff && !document.hidden) liveTimer = setTimeout(() => { liveTimer = null; openLive(); }, Math.min(15000, 1000 * 2 ** Math.min(4, liveTries++)));
     }
-    function giveUpLive(why) { liveOff = true; console.warn(`[robot check] no live picture on this phone: ${why}`); closeLive(); }
+    function giveUpLive(why) {
+      if (live && live.phone && !noVideo) { noVideo = true; live.errs = 0; live.fedAt = 0; console.warn(`[robot check] no video on this screen, pictures instead: ${why}`); flowSay(); return; }
+      liveOff = true; console.warn(`[robot check] no live picture on this phone: ${why}`); closeLive(); }
     const codecOf = (cfg) => { for (let i = 0; i + 4 < cfg.length; i++) if (cfg[i] === 0 && cfg[i + 1] === 0 && cfg[i + 2] === 1 && (cfg[i + 3] & 0x1f) === 7) return `avc1.${[cfg[i + 4], cfg[i + 5], cfg[i + 6]].map((x) => x.toString(16).padStart(2, '0')).join('')}`; return 'avc1.640033'; };
     function h264(L, flags, bytes, ts) {
       if (flags & 1) { L.config = bytes.slice(); L.needKey = true; if (L.dec) { try { L.dec.close(); } catch {} L.dec = null; } return; }
@@ -4792,14 +4805,16 @@
       if (!L.fedAt) L.fedAt = Date.now();
       try { L.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (L.ts = (L.ts || 0) + 16666), data: d })); } catch (e) { failed(e); }
     }
-    function jpeg(L, bytes, T) {
-      if (L.busy) { L.next = [bytes, T]; return; }
+    const covers = (r, s) => !!s && r.x <= s.x + 2 && r.y <= s.y + 2 && r.x + r.w >= s.x + s.w - 2 && r.y + r.h >= s.y + s.h - 2;
+    function jpeg(L, bytes, T, cut) {
+      if (L.busy) { L.next = [bytes, T, cut]; return; }
       L.busy = true;
       createImageBitmap(new Blob([bytes], { type: 'image/jpeg' })).then((bm) => {
-        if (live !== L) { bm.close(); return; }
+        if (live !== L || L.kind !== 'jpeg' || (cut && !covers(cut, shown && shown.region))) { bm.close(); return; }
+        if (cut) bm.cut = cut;
         if (L.pic) L.pic.close(); L.pic = bm; L.picAt = Date.now(); L.picT = T;
-        if (finger || Date.now() - upAt < 700) { if (canvas.hidden) draw(true); aheadFrame(L); requestDraw(true); paintNote(); showMsg(''); }
-      }).catch(() => {}).finally(() => { L.busy = false; if (L.next && live === L) { const n = L.next; L.next = null; jpeg(L, n[0], n[1]); } });
+        if (L.phone || finger || Date.now() - upAt < 700) { if (canvas.hidden) draw(true); aheadFrame(L); requestDraw(true); paintNote(); showMsg(''); }
+      }).catch(() => {}).finally(() => { L.busy = false; if (L.next && live === L) { const n = L.next; L.next = null; jpeg(L, n[0], n[1], n[2]); } });
     }
     function openLive() {
       if (!alive || status !== 'open' || live || liveOff || liveTimer || document.hidden || !has('captchalive') || typeof WebSocket !== 'function') return;
@@ -4808,7 +4823,7 @@
       ws.binaryType = 'arraybuffer';
       const L = live = { ws, base: at, kind: null, pic: null, dec: null, config: null, needKey: true, meta: [], errs: 0, heard: Date.now() };
       // (the token in the first message, never in the address: addresses get logged)
-      ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: store.token, m: machine, id: cid, v: 3 }));
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token: store.token, m: machine, id: cid, v: 4 }));
       ws.onmessage = (m) => {
         if (live !== L) return;
         L.heard = Date.now();
@@ -4816,18 +4831,24 @@
           let j; try { j = JSON.parse(m.data); } catch { return; }
           if (j.t === 'q') { ws.send(JSON.stringify(j)); return; }
           if (j.t === 'p') { (L.rtts || (L.rtts = [])).push(performance.now() - j.n); if (L.rtts.length > 9) L.rtts.shift(); return; }
-          if (j.t === 'meta') { for (let i = 0; i < 5; i++) setTimeout(timeLine, i * 120, L); L.timer = setInterval(timeLine, 1000, L);
+          if (j.t === 'meta' && L.kind) { // (a phone check changes between its video and pictures as the line goes)
+            if (L.kind === j.kind) return; L.kind = j.kind; if (L.dec) { try { L.dec.close(); } catch {} L.dec = null; } L.needKey = true; L.errs = 0; L.fedAt = 0; if (pred && pred.D) pred.D.offs = [];
+            if (L.phone && j.kind === 'jpeg') liveSay({ t: 'cast', on: true });
+            return;
+          }
+          if (j.t === 'meta') { L.phone = !!j.phone; for (let i = 0; i < 5; i++) setTimeout(timeLine, i * 120, L); L.timer = setInterval(timeLine, 1000, L);
             if (j.kind === 'h264' ? typeof VideoDecoder !== 'function' : typeof createImageBitmap !== 'function') { giveUpLive('no decoder'); return; }
-            L.kind = j.kind; liveTries = 0; if (j.kind === 'jpeg') ws.send(JSON.stringify({ t: 'flow' })); // (lib/captchalive.js pacer: pictures at the speed of the line)
+            L.kind = j.kind; liveTries = 0; flowSaid = ''; if (j.kind === 'jpeg') flowSay(); if (L.phone) liveSay({ t: 'cast', on: true }); // (lib/captchalive.js pacer: pictures at the speed of the line)
           } else if (j.t === 'status') onStatus(j);
           return;
         }
         const u = new Uint8Array(m.data); const arr = performance.now(); const at8 = (o) => new DataView(m.data, o, 8).getFloat64(0);
-        if (u[0] === 4 || u[0] === 5) ws.send(JSON.stringify({ t: 'got', at: at8(6) }));
+        if (u[0] >= 4 && u[0] <= 6) ws.send(JSON.stringify({ t: 'got', at: at8(6) }));
         if (u[0] === 1) h264(L, u[1], u.subarray(2), 0); else if (u[0] === 3) h264(L, u[1], u.subarray(10), at8(2));
         else if (u[0] === 2) jpeg(L, u.subarray(6), { arr, ts: 0 });
         else if (u[0] === 4) jpeg(L, u.subarray(14), { arr, ts: at8(6) });
         else if (u[0] === 5) jpeg(L, u.subarray(22), { arr, ts: at8(6), n: at8(14) }); // (n = the finger move this picture shows, on this phone's clock)
+        else if (u[0] === 6) { const f = (i) => new DataView(m.data, 22 + i * 4, 4).getFloat32(0); jpeg(L, u.subarray(38), { arr, ts: at8(6), n: at8(14) }, { x: f(0), y: f(1), w: f(2), h: f(3) }); }
       };
       ws.onclose = () => { if (live === L) dropLive(); };
       // (the computer says something every 2.5 s: quiet for 7 = the line is dead, however open it looks. Video sent and no
@@ -4851,12 +4872,13 @@
       if (cvLoop) cvLoop.kick();
     }
     const samePart = (a, b) => a && b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
+    let slowAsk = false;
     async function frameLoop() {
       while (alive && status === 'open') {
         if (document.hidden) { await sleep(600); continue; }
         // (the live line has the picture: these are only asked now and then, for the part to show and the check's state;
         // under a drag on a Chrome tab not at all, each one held the tab up)
-        const liveVideo = liveOn() && live.kind === 'h264' && !canvas.hidden;
+        const liveVideo = liveOn() && (live.kind === 'h264' || live.phone) && !canvas.hidden; const t0 = Date.now(); // (a phone check's pictures all come down the live line)
         if (liveOn() && live.kind === 'jpeg' && finger && finger.live && Date.now() - Math.max(live.picAt || 0, finger.at, askedAt) < 1500) { await sleep(120); continue; }
         if (liveVideo && Date.now() - askedAt < 1500) { await sleep(150); continue; }
         askedAt = Date.now();
@@ -4864,7 +4886,9 @@
         const q = want ? `x=${Math.round(want.x)}&y=${Math.round(want.y)}&w=${Math.round(want.w)}&h=${Math.round(want.h)}&` : '';
         const px = liveVideo ? 240 : Math.round(Math.max(320, Math.min(1400, S.w * (window.devicePixelRatio || 2))));
         try {
-          const f = await api('GET', `${base}/frame?${q}px=${px}&q=${liveVideo ? 30 : finger || pinch ? 50 : 62}`, undefined, { timeout: 15000 });
+          const f = await api('GET', `${base}/frame?${q}px=${slowAsk ? Math.min(px, 560) : px}&q=${liveVideo ? 30 : slowAsk ? 42 : finger || pinch ? 50 : 62}`, undefined, { timeout: 15000 });
+          // (a slow line: smaller ones with a rest between, so the line is free the moment he drags)
+          const took = Date.now() - t0; if (!liveVideo) { slowAsk = took > (slowAsk ? 160 : 450); }
           if (!alive) return;
           onStatus(f);
           if (f.status && f.status !== 'open') return;
@@ -4877,6 +4901,7 @@
             paintedSeq = my; await paint(f);
             if (!liveVideo) paintNote();
           }
+          if (slowAsk && !liveVideo) { openLive(); for (let i = Math.min(1200, took * 2); i > 0 && askedAt; i -= 100) await sleep(100); }
           showMsg('');
           if (live && live.base !== currentBase()) closeLive(); // (the other computer, or a new address)
           openLive();
@@ -4946,7 +4971,7 @@
       if (f.live) {
         sayIn(up);
         if (pred && pred.D) { aheadFinger(p); clearTimeout(predEnd); predEnd = setTimeout(aheadEnd, Math.min(900, pred.D.L + 250)); } else dropPred();
-        if (live && live.kind === 'jpeg') { clearTimeout(castOff); castOff = setTimeout(() => liveSay({ t: 'cast', on: false }), 900); }
+        if (live && live.kind === 'jpeg' && !live.phone) { clearTimeout(castOff); castOff = setTimeout(() => liveSay({ t: 'cast', on: false }), 900); }
       } else { f.pending.push(up); flush(f); }
       dot.classList.remove('on'); setTimeout(() => { if (!finger) dot.hidden = true; }, 350);
     }
@@ -4954,7 +4979,7 @@
     function cancelFinger() {
       const f = finger; if (!f || f.started) return;
       clearTimeout(f.wait); finger = null; dot.hidden = true;
-      if (f.live) { dropPred(); liveSay({ t: 'cast', on: false }); requestDraw(true); }
+      if (f.live) { dropPred(); if (!(live && live.phone)) liveSay({ t: 'cast', on: false }); requestDraw(true); }
     }
     const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });

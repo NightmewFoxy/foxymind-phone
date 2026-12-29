@@ -782,6 +782,9 @@ body.kb .sv .seg { display: none; }
   #app { zoom: 1.25; height: calc(var(--vvh, 100vh) / 1.25); left: 50%; right: auto; width: min(calc(100vw / 1.25), 820px); transform: translate(-50%, var(--vvt, 0px));
     border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
   #toasts { zoom: 1.25; }
+  /* a robot check's picture is measured in real screen points: the enlarging is taken off it again, or a touch lands beside the finger */
+  .cvstage { zoom: .8; top: calc(var(--top-h, 60px) * 1.25); bottom: calc(var(--bot-h, 120px) * 1.25); }
+  .cvmsg, .cvdone { zoom: 1.25; }
   .saybtn:not(.off) { display: grid; }
   .sheetwrap { zoom: 1.25; height: calc(var(--vvh, 100vh) / 1.25); width: calc(100vw / 1.25); right: auto; }
   .sheet { left: 50%; right: auto; width: min(calc(100vw / 1.25), 820px); margin-left: calc(min(calc(100vw / 1.25), 820px) / -2); }
