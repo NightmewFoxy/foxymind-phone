@@ -3911,6 +3911,8 @@
     if (f.pinned) return 'You picked it with Use, so every session is on it.';
     const d = f.decision; if (!d || !d.until) return 'Working out the plan…';
     const left = d.weekLeft == null ? '' : `, ${d.weekLeft}% left`;
+    if (d.busy && d.half) return `They’re using it now, so we stay off${left}.`;
+    if (d.busy && d.open) return `They’re using it: ${d.why === 'last' ? 'half' : 'most'} of this 5-hour is left for them.`;
     if (d.why === 'last') return `Last 5 hours: all of it is used${left}.`;
     if (d.half) return 'Their half of this 5-hour is left for them.';
     if (d.why === 'even') return `Paused for them: week on pace${left}.`;
