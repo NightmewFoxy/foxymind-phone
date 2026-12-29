@@ -521,6 +521,8 @@
   const stepsNow = window.FoxySteps ? window.FoxySteps({ el: () => $$('.stepst'), ask: () => { if (usedTime) usedTime.sync(); } }) : null;
   const openUsed = () => { if (!usedTime) return; usedSheet = sheet({ title: 'Time used', html: window.FoxyUsed.rows(usedTime.view()), onClose: () => { usedSheet = null; } }); usedTime.sync(); };
 
+  // A switch turns only by a tap on the switch, not on its row's words or empty space (owner 29 Dec 2026: "prevent accidental presses").
+  window.addEventListener('click', (e) => { const t = e.target instanceof Element ? e.target : null; if (t && e.detail && t.closest('label.act, label.ufin, label.lrow') && !t.closest('input')) e.preventDefault(); }, true);
   // ---------- bottom sheets (actions, pickers, the bell) ----------
   // sheet({ title, sub, html, onClick(e, sh), onClose }) → { el, body, set(title, html, sub), close() }
   let curSheet = null;
@@ -531,6 +533,8 @@
     wrap.innerHTML = `<div class="scrim"></div><div class="sheet${o.cls ? ` ${o.cls}` : ''}" role="dialog" aria-modal="true"><div class="grab" aria-hidden="true"></div><div class="shead"></div><div class="sbody"></div></div>`;
     const panel = $('.sheet', wrap); const head = $('.shead', wrap); const body = $('.sbody', wrap);
     let closed = false;
+    const upAt = performance.now(); // (the second tap of a double tap landed on whatever row came up under the finger)
+    wrap.addEventListener('click', (e) => { if (e.detail && performance.now() - upAt < 300) { e.preventDefault(); e.stopPropagation(); } }, true);
     const sh = {
       el: wrap, body, panel,
       set(title, html, sub, backBtn) {
