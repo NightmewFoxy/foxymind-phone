@@ -3915,8 +3915,9 @@
     if (d.busy && d.open) return `They’re using it: ${d.why === 'last' ? 'half' : 'most'} of this 5-hour is left for them.`;
     if (d.why === 'last') return `Last 5 hours: all of it is used${left}.`;
     if (d.half) return 'Their half of this 5-hour is left for them.';
-    if (d.why === 'even') return `Paused for them: week on pace${left}.`;
-    return d.why === 'pace' ? `Used first${left}.` : 'Waiting for its first reading.';
+    const need = d.need == null ? '' : `, they need about ${d.need}%`;
+    if (d.why === 'even') return need ? `Paused for them${left}${need}.` : `Paused for them: week on pace${left}.`;
+    return d.why === 'pace' ? `Used first${left}${need}.` : 'Waiting for its first reading.';
   }
   function finishNow(f) {
     if (f.pinned) return 'Now: you picked it with Use, so every session is on it; the plan waits.';
