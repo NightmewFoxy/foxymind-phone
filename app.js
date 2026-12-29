@@ -4814,14 +4814,16 @@
         L.heard = Date.now();
         if (typeof m.data === 'string') {
           let j; try { j = JSON.parse(m.data); } catch { return; }
+          if (j.t === 'q') { ws.send(JSON.stringify(j)); return; }
           if (j.t === 'p') { (L.rtts || (L.rtts = [])).push(performance.now() - j.n); if (L.rtts.length > 9) L.rtts.shift(); return; }
           if (j.t === 'meta') { for (let i = 0; i < 5; i++) setTimeout(timeLine, i * 120, L); L.timer = setInterval(timeLine, 1000, L);
             if (j.kind === 'h264' ? typeof VideoDecoder !== 'function' : typeof createImageBitmap !== 'function') { giveUpLive('no decoder'); return; }
-            L.kind = j.kind; liveTries = 0;
+            L.kind = j.kind; liveTries = 0; if (j.kind === 'jpeg') ws.send(JSON.stringify({ t: 'flow' })); // (lib/captchalive.js pacer: pictures at the speed of the line)
           } else if (j.t === 'status') onStatus(j);
           return;
         }
         const u = new Uint8Array(m.data); const arr = performance.now(); const at8 = (o) => new DataView(m.data, o, 8).getFloat64(0);
+        if (u[0] === 4 || u[0] === 5) ws.send(JSON.stringify({ t: 'got', at: at8(6) }));
         if (u[0] === 1) h264(L, u[1], u.subarray(2), 0); else if (u[0] === 3) h264(L, u[1], u.subarray(10), at8(2));
         else if (u[0] === 2) jpeg(L, u.subarray(6), { arr, ts: 0 });
         else if (u[0] === 4) jpeg(L, u.subarray(14), { arr, ts: at8(6) });
