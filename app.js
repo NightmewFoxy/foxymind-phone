@@ -1951,23 +1951,34 @@
       try { const r = await api('GET', `/sessions/${encodeURIComponent(id)}/sentpic?n=${a.dataset.pic}&b=${encodeURIComponent(a.dataset.b || '')}&a=${encodeURIComponent(a.dataset.a || '')}`, undefined, { timeout: 40000 }); openFile(linkEl({ file: r.f, name: r.name, path: r.path }), id); } catch (e) { toast(e.offline ? 'Can\'t reach your computers' : e.message); }
       a._busy = false; return;
     }
-    const name = a.dataset.name || a.textContent; const base = `/sessions/${encodeURIComponent(id)}`; let url = null; let shut = false; let file = null; let vid = null; let from = null;
+    const name = a.dataset.name || a.textContent; const base = `/sessions/${encodeURIComponent(id)}`; let url = null; let shut = false; let file = null; let vid = null; let from = null; let near = null;
     const sh = sheet({ title: name, cls: 'full fileview', html: '<div class="empty">Opening…</div>', headRight: `<button type="button" class="btn-sm" data-act="fshare" hidden>Share</button><button type="button" class="ibtn" data-act="fclose" aria-label="Close">${I.close}</button>`,
       onClose: () => { shut = true; if (vid) { vid.pause(); vid.removeAttribute('src'); vid.load(); } if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); },
       onClick: (e) => { const go2 = e.target.closest('.sbody a.tapto'); if (go2) { e.preventDefault(); if (go2.dataset.file) openFile(go2, id, () => openFile(a, id, back)); } else if (e.target.closest('[data-act="sback"]')) { if (back) back(); } else if (e.target.closest('[data-act="fclose"]')) sh.close(); else { const s = e.target.closest('[data-act="fshare"]'); if (s) { if (file) navigator.share({ files: [file] }).catch(() => {}); else if (vid || far) getFile(s); } } } });
     let far = false; if (back) sh.set(name, null, '', true);
     const canShare = (v) => { if (!navigator.canShare || (v.size && v.size > 150e6)) return false; far = true; const s = $('[data-act="fshare"]', sh.el); s.hidden = false; if (v.size) s.title = kb(v.size); return true; }; // (fetched whole only when he taps it)
     const toFile = (b) => { try { file = new File([b], name, { type: b.type || 'application/octet-stream' }); if (!(navigator.canShare && navigator.canShare({ files: [file] }))) file = null; } catch (e) { file = null; } return file; };
+    const q = () => `?f=${encodeURIComponent(near ? near.f : a.dataset.file)}`; const way = () => (near ? { base: near.base } : {});
     // (a video is only fetched whole when he wants to share it: then one more tap, iOS opens Share only from a tap)
     async function getFile(s) {
       s.disabled = true; s.textContent = 'Getting it…';
-      try { const b = await api('GET', `${base}/filebytes?f=${encodeURIComponent(a.dataset.file)}`, undefined, { blob: true, timeout: 600000 }); if (shut) return; if (!toFile(b)) throw new Error('This phone can\'t share it'); await navigator.share({ files: [file] }).catch(() => {}); s.textContent = 'Share'; } catch (e) { if (shut) return; s.textContent = 'Share'; toast(e.offline ? 'Can\'t reach your computers' : e.message); }
+      try { const b = await api('GET', `${base}/filebytes${q()}`, undefined, { blob: true, timeout: 600000, ...way() }); if (shut) return; if (!toFile(b)) throw new Error('This phone can\'t share it'); await navigator.share({ files: [file] }).catch(() => {}); s.textContent = 'Share'; } catch (e) { if (shut) return; s.textContent = 'Share'; toast(e.offline ? 'Can\'t reach your computers' : e.message); }
       s.disabled = false;
     }
     try {
-      const q = () => `?f=${encodeURIComponent(a.dataset.file)}`; let v;
+      let v;
+      // A file on Windows comes straight from Windows, not by way of the Mac: on a slow line between the two a 5 MB page never came
+      // (owner 2 Jan 2027, in the Tesla: "I tried opening the tests.html ... it doesn't work"). Windows not reached = the old way.
+      const direct = async () => {
+        const pc = !store.devBase && routeNow() === 'mac' && baseOf('pc'); const path = a.dataset.path || a.textContent; near = null;
+        if (!pc || !(/^pc~/.test(id) || /^[A-Za-z]:[\\/]/.test(path)) || !(await ping(pc, 3000))) return false;
+        try {
+          const r = await api('POST', `${base}/links`, { texts: [path] }, { base: pc, timeout: 8000 }); const l = (r.links[0] || [])[0]; if (!l || l.name !== name) return false;
+          v = await api('GET', `${base}/openfile?f=${encodeURIComponent(l.f)}`, undefined, { base: pc, timeout: 15000 }); near = { base: pc, f: l.f }; from = pc; return true;
+        } catch (e) { return false; }
+      };
       const ask = async () => { v = await api('GET', `${base}/openfile${q()}`, undefined, { timeout: 60000, used: (b) => { from = b; } }); };
-      const look = async () => { try { await ask(); } catch (e) {
+      const look = async () => { if (await direct()) return; try { await ask(); } catch (e) {
         if (e.status !== 410) throw e; // (the other computer answers now, or it was long ago: asked for anew)
         const r = await api('POST', `${base}/links`, { texts: [a.dataset.path || a.textContent] }); const l = (r.links[0] || [])[0]; if (!l) throw new Error('That file isn\'t there any more');
         a.dataset.file = l.f; await ask();
@@ -1998,14 +2009,14 @@
         sh.body.replaceChildren(l); return;
       }
       if (v.kind === 'none') { sh.body.innerHTML = `<div class="empty"><b>${v.size ? esc(kb(v.size)) : 'Can\'t be shown here'}</b>${canShare(v) ? 'Tap Share to save it or open it in another app' : 'This kind of file can\'t be shown here'}</div>`; return; }
-      if (v.page) { const f = document.createElement('iframe'); f.title = name; f.className = 'fv-html'; f.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms'); f.src = `${from}/phone/api${v.page}`; sh.body.replaceChildren(f); canShare(v); return; }
+      if (v.page) { const f = document.createElement('iframe'); f.title = name; f.className = 'fv-html'; f.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms'); f.src = `${from}/phone/api${v.page}`; const w = document.createElement('div'); w.className = 'fv-wait'; w.textContent = `Opening…${v.size ? ` ${kb(v.size)}` : ''}`; f.addEventListener('load', () => w.remove(), { once: true }); sh.body.replaceChildren(f, w); canShare(v); return; }
       if (v.doc) { // (a PDF: every page, zoom and search; it arrives in parts)
         const f = document.createElement('iframe'); f.title = name; f.className = 'fv-pdf'; canShare(v);
         f.addEventListener('load', async () => { try { const P = f.contentWindow.PDFViewerApplication; await P.initializedPromise; if (!shut) await P.open({ url: `${from}/phone/api${v.doc}`, rangeChunkSize: 524288 }); f.dataset.ok = '1'; } catch (e) { if (!shut) sh.body.innerHTML = '<div class="empty">That PDF didn\'t open. Close it and tap it again.</div>'; } }, { once: true });
         f.src = './pdfjs/web/viewer.html?file='; sh.body.replaceChildren(f); return;
       }
       const cut = v.kind === 'text' && v.size > 500000;
-      const b = await api('GET', `${base}/filebytes${q()}${v.kind === 'text' ? '&part=1' : ''}`, undefined, { blob: true, timeout: 180000 }); if (shut) return;
+      const b = await api('GET', `${base}/filebytes${q()}${v.kind === 'text' ? '&part=1' : ''}`, undefined, { blob: true, timeout: 180000, ...way() }); if (shut) return;
       url = URL.createObjectURL(b); let el;
       if (v.kind === 'img') { el = document.createElement('img'); el.src = url; el.alt = name; el.draggable = false; el.addEventListener('error', () => { if (!shut) sh.body.innerHTML = '<div class="empty">This picture can\'t be shown here. Tap Share to open it in another app.</div>'; }); picZoom(sh.body, el); }
       else if (v.kind === 'video' || v.kind === 'audio') { el = document.createElement(v.kind); el.controls = true; el.playsInline = true; el.src = url; }
